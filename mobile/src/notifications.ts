@@ -53,6 +53,7 @@ export type WebDavSyncResult = {
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
+  pruneNativeAlarms?(opts: { keepIds: number[] }): Promise<{ removed?: number }>;
   getPermissionStatus?(): Promise<AlarmPermissionStatus>;
   openPermissionSettings?(opts: { type: AlarmPermissionKey }): Promise<void>;
   getRingtoneSettings?(): Promise<RingtoneSettings>;
@@ -621,6 +622,32 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
 
   const now = Date.now();
+  const keepIds: number[] = [];
+
+  for (const a of alarms) {
+    const isActive = (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false;
+    const startMs = new Date(a.remind_at).getTime();
+    if (Number.isNaN(startMs)) continue;
+    const isWakeUp = a.title.includes('起床');
+    const leadMin = a.lead_minutes !== undefined ? a.lead_minutes : isWakeUp ? 0 : 10;
+    const prepMs = startMs - leadMin * 60000;
+    const safeId = Math.abs(Math.floor(a.id)) % 100000000;
+    const mainId = safeId * 2;
+    const prepId = safeId * 2 + 1;
+
+    if (isActive && startMs > now) keepIds.push(mainId);
+    if (isActive && leadMin > 0 && prepMs > now) keepIds.push(prepId);
+  }
+
+  // 先彻底清理所有已删除、已清空、已完成或已不接受的孤儿系统闹钟
+  if (NativeAlarm.pruneNativeAlarms) {
+    try {
+      await NativeAlarm.pruneNativeAlarms({ keepIds });
+    } catch {
+      // 兼容旧壳
+    }
+  }
+
   for (const a of alarms) {
     const isActive = (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false;
     const startMs = new Date(a.remind_at).getTime();

@@ -1070,4 +1070,28 @@ public class NativeAlarmPlugin extends Plugin {
             call.resolve();
         }
     }
+
+    @PluginMethod
+    public void pruneNativeAlarms(PluginCall call) {
+        try {
+            com.getcapacitor.JSArray arr = call.getArray("keepIds");
+            java.util.Set<Integer> keepSet = new java.util.HashSet<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    try {
+                        keepSet.add(arr.getInt(i));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            int removed = AlarmStore.cancelOrphans(getContext(), keepSet);
+            JSObject ret = new JSObject();
+            ret.put("removed", removed);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("removed", 0);
+            call.resolve(ret);
+        }
+    }
 }

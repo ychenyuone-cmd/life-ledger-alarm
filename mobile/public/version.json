@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.3.1",
-  "apkVersion": "2.3.1",
+  "webVersion": "v2.3.2",
+  "apkVersion": "2.3.2",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.3.1 新增全局「🤖 AI 助手」悬浮入口与专属 AI Agent 聊天窗（支持历史对话、快捷提问、DeepSeek/单机引擎联动与弹窗确认执行）。"
+  "releaseNotes": "v2.3.2 彻底根治已删除或清空日程仍在后台不断响铃的幽灵闹钟 Bug：每次同步自动注销所有孤儿系统闹钟。"
 }

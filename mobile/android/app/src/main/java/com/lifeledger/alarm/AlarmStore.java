@@ -127,6 +127,35 @@ public class AlarmStore {
         updateGuardNotification(ctx, next);
     }
 
+    /** 清理已从日程列表删除、清空或已过期的孤儿系统闹钟，杜绝已删日程继续响铃。 */
+    public static synchronized int cancelOrphans(Context ctx, java.util.Set<Integer> keepIds) {
+        List<SavedAlarm> list = loadAll(ctx);
+        List<SavedAlarm> kept = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        int removed = 0;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+
+        for (SavedAlarm item : list) {
+            boolean keep = (item.id == 999999 || keepIds.contains(item.id)) && item.triggerAtMs > now;
+            if (keep) {
+                kept.add(item);
+            } else {
+                removed += 1;
+                if (am != null) {
+                    try {
+                        Intent intent = new Intent(ctx, AlarmReceiver.class);
+                        PendingIntent pi = PendingIntent.getBroadcast(ctx, item.id, intent, pendingFlags());
+                        am.cancel(pi);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        saveAll(ctx, kept);
+        updateGuardNotification(ctx, kept);
+        return removed;
+    }
+
     public static synchronized void restoreAll(Context ctx) {
         List<SavedAlarm> list = loadAll(ctx);
         long now = System.currentTimeMillis();
