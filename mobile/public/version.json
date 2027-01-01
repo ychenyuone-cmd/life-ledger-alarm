@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.2.2",
-  "apkVersion": "2.2.2",
+  "webVersion": "v2.2.3",
+  "apkVersion": "2.2.3",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.2.2 新增智能 Agent 操作确认弹窗（可勾选、修改时间与标题后确认执行），并在所有待办日程卡片直接增加「删除」按钮。"
+  "releaseNotes": "v2.2.3 新增 7 款 13~20 元简单高性价比能量外卖（沙县鸡腿饭、牛肉拉面、煎饼+豆浆、黄焖鸡、双拼饭、骨汤麻辣烫、肉夹馍+热粥），快速补能量省钱又抗饿。"
 }
