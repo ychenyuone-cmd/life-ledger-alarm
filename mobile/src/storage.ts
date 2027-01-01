@@ -400,7 +400,7 @@ export const store = {
       subtasks?: SubTask[];
       remind_enabled?: boolean;
       lead_minutes?: number;
-      cascade_following?: boolean;
+      next_action?: 'none' | 'shift_next' | 'cancel_next';
     },
   ): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) {
@@ -421,24 +421,32 @@ export const store = {
     if (patch.remind_enabled !== undefined) alarm.remind_enabled = patch.remind_enabled;
     if (patch.lead_minutes !== undefined) alarm.lead_minutes = patch.lead_minutes;
 
-    // 若勾选顺延后续任务，把同一天排在后面的未完成任务一起顺延相同分钟数
-    if (patch.cascade_following && patch.remind_at) {
-      const newMs = new Date(alarm.remind_at).getTime();
-      const diffMs = newMs - oldMs;
-      if (diffMs > 0) {
-        const dayPrefix = alarm.remind_at.slice(0, 10);
-        const pad = (n: number) => String(n).padStart(2, '0');
-        db.alarms.forEach((other) => {
-          if (
+    // 当前任务发生时间变动时，仅对紧挨着的“下一项未完成任务”生效（不连锁影响更后面的任务）
+    if (patch.next_action && patch.next_action !== 'none' && patch.remind_at) {
+      const dayPrefix = alarm.remind_at.slice(0, 10);
+      const nextOne = db.alarms
+        .filter(
+          (other) =>
             other.id !== id &&
             (other.status === 'pending' || other.status === 'snoozed') &&
             other.remind_at.slice(0, 10) === dayPrefix &&
-            new Date(other.remind_at).getTime() >= oldMs
-          ) {
-            const shifted = new Date(new Date(other.remind_at).getTime() + diffMs);
-            other.remind_at = `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}T${pad(shifted.getHours())}:${pad(shifted.getMinutes())}:00`;
+            new Date(other.remind_at).getTime() >= oldMs,
+        )
+        .sort((a, b) => a.remind_at.localeCompare(b.remind_at))[0];
+
+      if (nextOne) {
+        if (patch.next_action === 'cancel_next') {
+          nextOne.status = 'skipped';
+          nextOne.completed_at = nowIso();
+        } else if (patch.next_action === 'shift_next') {
+          const newMs = new Date(alarm.remind_at).getTime();
+          const diffMs = newMs - oldMs;
+          if (diffMs > 0) {
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const shifted = new Date(new Date(nextOne.remind_at).getTime() + diffMs);
+            nextOne.remind_at = `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}T${pad(shifted.getHours())}:${pad(shifted.getMinutes())}:00`;
           }
-        });
+        }
       }
     }
     saveLocal(db);

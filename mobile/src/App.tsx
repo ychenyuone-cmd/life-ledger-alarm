@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.0';
+const APP_VERSION = 'v0.6.1';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -107,7 +107,7 @@ export default function App() {
   const [adjustTime, setAdjustTime] = useState('');
   const [adjustRemind, setAdjustRemind] = useState(true);
   const [adjustLead, setAdjustLead] = useState(0);
-  const [cascadeFollowing, setCascadeFollowing] = useState(true);
+  const [nextTaskAction, setNextTaskAction] = useState<'none' | 'shift_next' | 'cancel_next'>('none');
   const [newSubtaskInput, setNewSubtaskInput] = useState('');
 
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
@@ -258,6 +258,7 @@ export default function App() {
     setAdjustTime(alarm.remind_at.slice(0, 16));
     setAdjustRemind(alarm.remind_enabled !== false);
     setAdjustLead(alarm.lead_minutes || 0);
+    setNextTaskAction('none');
     setNewSubtaskInput('');
     setAdjustModalAlarm(alarm);
   };
@@ -1916,23 +1917,26 @@ export default function App() {
               onChange={(e) => setAdjustTime(e.target.value)}
             />
 
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 12.5,
-                marginTop: 10,
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={cascadeFollowing}
-                onChange={(e) => setCascadeFollowing(e.target.checked)}
-              />
-              <span>推迟时，自动顺延今天排在后面的未完成日程</span>
-            </label>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
+              对紧挨着的下一任务的影响（仅影响下一项）
+            </div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              {(
+                [
+                  ['none', '不顺延（仅改本项）'],
+                  ['shift_next', '仅顺延下一项'],
+                  ['cancel_next', '取消下一项'],
+                ] as const
+              ).map(([act, label]) => (
+                <button
+                  key={act}
+                  className={`chip ${nextTaskAction === act ? 'selected' : ''}`}
+                  onClick={() => setNextTaskAction(act)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>响铃提醒设置</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
@@ -2004,7 +2008,7 @@ export default function App() {
                       remind_at: adjustTime,
                       remind_enabled: adjustRemind,
                       lead_minutes: adjustLead,
-                      cascade_following: cascadeFollowing,
+                      next_action: nextTaskAction,
                       status: 'pending',
                     })
                     .then(() => {
