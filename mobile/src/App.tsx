@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.6';
+const APP_VERSION = 'v0.6.7';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -108,7 +108,7 @@ export default function App() {
   const [adjustEndTime, setAdjustEndTime] = useState('');
   const [adjustRemind, setAdjustRemind] = useState(true);
   const [adjustLead, setAdjustLead] = useState(0);
-  const [conflictAction, setConflictAction] = useState<'keep' | 'shift_conflict' | 'cancel_conflict'>('keep');
+  const [conflictAction, setConflictAction] = useState<'shift_conflict' | 'cancel_conflict'>('shift_conflict');
   const [newSubtaskInput, setNewSubtaskInput] = useState('');
 
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
@@ -266,7 +266,7 @@ export default function App() {
     }
     setAdjustRemind(alarm.remind_enabled !== false);
     setAdjustLead(alarm.lead_minutes || 0);
-    setConflictAction('keep');
+    setConflictAction('shift_conflict');
     setNewSubtaskInput('');
     setAdjustModalAlarm(alarm);
   };
@@ -275,6 +275,11 @@ export default function App() {
     if (!adjustModalAlarm) return [];
     return store.findConflicts(adjustModalAlarm.id, adjustTime, adjustEndTime);
   }, [adjustModalAlarm, adjustTime, adjustEndTime]);
+
+  const newAlarmConflicts = useMemo(() => {
+    if (!showAddAlarm) return [];
+    return store.findConflicts(null, alarmTime, alarmEndTime);
+  }, [showAddAlarm, alarmTime, alarmEndTime]);
 
   const openSmartComplete = (alarm: AlarmItem) => {
     stopRingtone();
@@ -2006,9 +2011,8 @@ export default function App() {
                 <div className="chip-group" style={{ marginTop: 8 }}>
                   {(
                     [
-                      ['shift_conflict', '顺延冲突日程'],
+                      ['shift_conflict', '自动顺延冲突日程'],
                       ['cancel_conflict', '取消冲突日程'],
-                      ['keep', '允许时间重叠'],
                     ] as const
                   ).map(([act, label]) => (
                     <button
@@ -2258,10 +2262,25 @@ export default function App() {
                 onChange={(e) => setAlarmAmount(e.target.value)}
               />
             </div>
+            {newAlarmConflicts.length > 0 && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                  background: 'var(--red-soft)',
+                  color: 'var(--red)',
+                  fontSize: 12,
+                }}
+              >
+                ⚠️ 该时段与「{newAlarmConflicts[0].title}」冲突，请换个时间再保存！
+              </div>
+            )}
             <div className="btn-row">
               <button
                 className="btn btn-primary"
-                style={{ flex: 1 }}
+                style={{ flex: 1, opacity: newAlarmConflicts.length > 0 ? 0.5 : 1 }}
+                disabled={newAlarmConflicts.length > 0}
                 onClick={() => {
                   if (!alarmTitle.trim()) return;
                   const parsedAmount = Number(alarmAmount);
@@ -2353,10 +2372,25 @@ export default function App() {
               value={txNote}
               onChange={(e) => setTxNote(e.target.value)}
             />
+            {newAlarmConflicts.length > 0 && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                  background: 'var(--red-soft)',
+                  color: 'var(--red)',
+                  fontSize: 12,
+                }}
+              >
+                ⚠️ 该时段与「{newAlarmConflicts[0].title}」冲突，请换个时间再保存！
+              </div>
+            )}
             <div className="btn-row">
               <button
                 className="btn btn-primary"
-                style={{ flex: 1 }}
+                style={{ flex: 1, opacity: newAlarmConflicts.length > 0 ? 0.5 : 1 }}
+                disabled={newAlarmConflicts.length > 0}
                 onClick={() => {
                   const val = Number(txAmount);
                   if (!val || val <= 0) return;
