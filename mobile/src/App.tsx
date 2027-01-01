@@ -70,7 +70,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v1.0.5';
+const APP_VERSION = 'v2.1.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -375,7 +375,10 @@ export default function App() {
   const checkForAppUpdates = async () => {
     setUpdateState('checking');
     try {
-      const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+      const verUrl = Capacitor.isNativePlatform()
+        ? `https://life-ledger-alarm.vercel.app/version.json?t=${Date.now()}`
+        : `/version.json?t=${Date.now()}`;
+      const res = await fetch(verUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error('无法获取版本信息');
       const data = (await res.json()) as {
         webVersion: string;
@@ -384,9 +387,10 @@ export default function App() {
         notes: string;
       };
       setRemoteVer(data);
-      if (data.webVersion && data.webVersion !== APP_VERSION) {
+      const targetVer = Capacitor.isNativePlatform() ? `v${data.apkVersion}` : data.webVersion;
+      if (targetVer && targetVer !== APP_VERSION) {
         setUpdateState('available');
-        showToast(`发现新版本 ${data.webVersion}`);
+        showToast(`发现新版本 ${targetVer}`);
       } else {
         setUpdateState('latest');
         showToast(`当前已是最新版本 (${APP_VERSION})`);
@@ -398,6 +402,11 @@ export default function App() {
   };
 
   const applyHotUpdate = () => {
+    if (Capacitor.isNativePlatform()) {
+      showToast('正在打开新版 APK 下载链接（支持直接覆盖安装）');
+      window.open(remoteVer?.apkUrl || APK_DIRECT_URL, '_blank');
+      return;
+    }
     showToast('正在获取最新版本并应用…');
     const sep = window.location.href.includes('?') ? '&' : '?';
     window.setTimeout(() => {

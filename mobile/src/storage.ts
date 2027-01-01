@@ -878,7 +878,7 @@ export const store = {
         const proteinRatio = todayLogs.reduce((s, l) => s + l.protein_g, 0) / Math.max(1, targets.protein_g);
         const veggieRatio = todayLogs.reduce((s, l) => s + l.veggies_g, 0) / Math.max(1, targets.veggies_g);
 
-        const res = await fetch('/api/ai/daily-brief', {
+        const res = await fetch('https://life-ledger-alarm.vercel.app/api/ai/daily-brief', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1024,7 +1024,7 @@ export const store = {
     if (getRunMode() === 'online') {
       if (isCustomBackend()) return api.aiCommand(text);
       try {
-        const res = await fetch('/api/ai/command', {
+        const res = await fetch('https://life-ledger-alarm.vercel.app/api/ai/command', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text }),

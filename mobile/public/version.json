@@ -1,6 +1,6 @@
 {
-  "webVersion": "v1.0.5",
-  "apkVersion": "2.0.1",
+  "webVersion": "v2.1.0",
+  "apkVersion": "2.1.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "修复 v1.0.5：新增全局ErrorBoundary防白屏、index.html加载超时自救刷新、历史数据自动清洗兼容，彻底杜绝白板"
+  "notes": "升级 2.1.0 纯本地离线原生 App：全部界面打入APK本地秒开永不白屏，内置全套智能算法(断网照常跑)，支持固定签名直接覆盖升级"
 }

@@ -5,7 +5,6 @@ const config: CapacitorConfig = {
   appName: '小满生活',
   webDir: 'dist',
   server: {
-    url: 'https://life-ledger-alarm.vercel.app',
     androidScheme: 'https',
   },
   plugins: {
