@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.3.3",
-  "apkVersion": "2.3.3",
+  "webVersion": "v2.4.0",
+  "apkVersion": "2.4.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.3.3 新增免 VPN 国内多源加速镜像（gh-proxy / ghproxy / ghfast），支持在 App 内直连检查更新并自动下载拉起覆盖安装。"
+  "releaseNotes": "v2.4.0 综合体验升级：1) AI Agent 全面接入今日饮食记录、营养缺口与多轮对话上下文，支持直接推荐菜单；2) 统一保留右下角唯一「🤖 AI 助手」入口；3) 在家做饭自动扣减冰箱库存；4) 账本待收/待付支持跨月全局提醒。"
 }

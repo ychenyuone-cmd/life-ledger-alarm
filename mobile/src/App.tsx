@@ -90,7 +90,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.3.3';
+const APP_VERSION = 'v2.4.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -326,7 +326,11 @@ export default function App() {
     if (!customText) setAgentInput('');
     setAiThinking(true);
     try {
-      const proposal = await previewAiCommand(raw);
+      const recentHistory = agentMessages
+        .filter((m): m is { id: string; role: 'user' | 'assistant'; text: string; time: string } => m.role === 'user' || m.role === 'assistant')
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+      const proposal = await previewAiCommand(raw, recentHistory);
       const replyTime = new Date().toTimeString().slice(0, 5);
       setAgentMessages((prev) => [
         ...prev,
@@ -824,7 +828,11 @@ export default function App() {
     if (!raw || aiThinking) return;
     setAiThinking(true);
     try {
-      const proposal = await previewAiCommand(raw);
+      const recentHistory = agentMessages
+        .filter((m): m is { id: string; role: 'user' | 'assistant'; text: string; time: string } => m.role === 'user' || m.role === 'assistant')
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+      const proposal = await previewAiCommand(raw, recentHistory);
       if (proposal.kind === 'reply') {
         setQuickText('');
         showToast(proposal.summary);
@@ -1357,13 +1365,6 @@ export default function App() {
                 if (e.key === 'Enter') void handleQuickSubmit();
               }}
             />
-            <button
-              className="btn btn-soft"
-              style={{ padding: '8px 10px', borderRadius: 12, fontSize: 12, whiteSpace: 'nowrap' }}
-              onClick={() => setShowAgentChat(true)}
-            >
-              🤖 聊天窗
-            </button>
             <button className="btn btn-primary" style={{ padding: '8px 12px', borderRadius: 12 }} onClick={() => void handleQuickSubmit()}>
               <Send size={14} />
             </button>
@@ -2548,12 +2549,9 @@ export default function App() {
               .filter((t) => t.tx_type === 'expense' && /(买菜|餐饮)/.test(t.category))
               .reduce((s, t) => s + t.amount, 0);
 
-            const receivable = transactions
-              .filter((t) => t.settlement_status === 'receivable')
-              .reduce((s, t) => s + t.amount, 0);
-            const payable = transactions
-              .filter((t) => t.settlement_status === 'payable')
-              .reduce((s, t) => s + t.amount, 0);
+            const globalUnsettled = store.getGlobalUnsettledSummary();
+            const receivable = globalUnsettled.receivable;
+            const payable = globalUnsettled.payable;
 
             const cpMap = new Map<
               string,

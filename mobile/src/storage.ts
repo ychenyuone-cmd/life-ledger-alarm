@@ -623,6 +623,27 @@ export const store = {
     saveLocal(db);
   },
 
+  getGlobalUnsettledSummary(): { receivable: number; payable: number; count: number } {
+    const db = loadLocal();
+    let receivable = 0;
+    let payable = 0;
+    let count = 0;
+    for (const t of db.transactions) {
+      if (t.settlement_status === 'receivable') {
+        receivable += t.amount;
+        count += 1;
+      } else if (t.settlement_status === 'payable') {
+        payable += t.amount;
+        count += 1;
+      }
+    }
+    return {
+      receivable: Number(receivable.toFixed(2)),
+      payable: Number(payable.toFixed(2)),
+      count,
+    };
+  },
+
   async getSummary(month: string): Promise<LedgerSummary> {
     if (isPcLocalActive()) return api.getSummary(month);
     const db = loadLocal();
@@ -1314,6 +1335,11 @@ export const store = {
       cost: data.cost,
       logged_at: nowIso(),
     });
+    if (data.mode === 'home') {
+      db.pantry = db.pantry.filter(
+        (p) => !data.dish_name.includes(p.name) && !p.name.includes(data.dish_name),
+      );
+    }
     if (data.cost > 0) {
       const mealTx: Transaction = {
         id: db.nextId++,
@@ -1896,7 +1922,10 @@ export interface AiProposal {
   deletes: AiProposalDelete[];
 }
 
-export async function previewAiCommand(rawText: string): Promise<AiProposal> {
+export async function previewAiCommand(
+  rawText: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }> = [],
+): Promise<AiProposal> {
   const text = rawText.trim();
   if (!text) {
     return { kind: 'reply', source: 'local', summary: '请输入指令或问题', alarms: [], transactions: [], deletes: [] };
@@ -1924,6 +1953,13 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
           }));
         const todayTx = db.transactions.filter((t) => t.tx_time.startsWith(todayPrefix));
         const pantrySummary = db.pantry.map((p) => `${p.name}(${p.quantity})`).join('、') || '空';
+        const nutToday = await store.getNutritionToday();
+        const waterMl = store.getWaterToday();
+        const mealLogsSummary = nutToday.logs.map((l) => `${l.meal_slot}:${l.dish_name}(${l.calories}kcal)`).join('、') || '今日暂无饮食记录';
+        const recentHistory = history
+          .slice(-6)
+          .map((m) => `${m.role === 'user' ? '用户' : '助手'}: ${m.text}`)
+          .join('\n');
         const topRules = (db.learnedRules || []).slice(0, 20).map((r) => ({
           kw: r.keyword,
           type: r.tx_type,
@@ -1942,15 +1978,18 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
           '  "deleteIds": [数字id]\n' +
           '}\n' +
           '规则：\n' +
-          '- 若用户在提问、核对、查询，kind 设为 "reply"，alarms/transactions/deleteIds 留空。\n' +
+          '- 若用户在提问、核对、查询或要求推荐菜单（如“吃什么/推荐菜单”），kind 设为 "reply"，结合今日饮食记录、营养目标缺口和冰箱库存直接给出具体回答，alarms/transactions/deleteIds 留空。\n' +
           '- 若用户在安排任务或记账，kind 设为 "actions"，拆解出对应的 alarms / transactions / deleteIds 供用户弹窗确认；尽量避开已有未完成日程时间冲突与同餐次重复。\n' +
           '- 记账时优先参考用户已沉淀的个人习惯规则（keyword -> cat/acc/counterparty）。';
         const userPrompt =
           `当前时间：${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}\n` +
           `今日日程(${todayAlarms.length}项)：${JSON.stringify(todayAlarms)}\n` +
           `今日收支(${todayTx.length}笔)：${JSON.stringify(todayTx.map((t) => ({ type: t.tx_type, amount: t.amount, cat: t.category, cp: t.counterparty || '', status: t.settlement_status || 'settled', note: t.note })))}\n` +
+          `健康目标与今日营养：目标热量 ${nutToday.targets.calories}kcal(已吃${nutToday.totals.calories}kcal/剩${nutToday.recommendations.calories_remaining}kcal)，蛋白 ${nutToday.totals.protein_g}/${nutToday.targets.protein_g}g，蔬菜 ${nutToday.totals.veggies_g}/${nutToday.targets.veggies_g}g，饮水 ${waterMl}ml\n` +
+          `今日饮食记录：${mealLogsSummary}\n` +
           `已沉淀个人习惯规则(${topRules.length}条)：${JSON.stringify(topRules)}\n` +
           `冰箱库存：${pantrySummary}\n` +
+          (recentHistory ? `最近对话上下文：\n${recentHistory}\n` : '') +
           `用户输入：${text}`;
 
         const aiRes = await callLlmAgent({ systemPrompt, userPrompt });
@@ -2070,6 +2109,26 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
   }
 
   // 2. 本地智能引擎预览（问句直接回答，操作生成待确认提案）
+  if (/(推荐菜单|吃什么|吃啥|做啥菜|点什么外卖)/.test(text)) {
+    const nut = await store.getNutritionToday();
+    const eaten = nut.logs.length > 0 ? nut.logs.map((l) => `${l.meal_slot}吃了${l.dish_name}`).join('、') : '今日尚未记录饮食';
+    const homeTop = nut.recommendations.home_options[0];
+    const takeoutTop = nut.recommendations.takeout_options[0];
+    const recPart = homeTop
+      ? `冰箱可做「${homeTop.dish_name}」`
+      : takeoutTop
+        ? `冰箱暂无主料，推荐性价比外卖「${takeoutTop.dish_name}」(约¥${takeoutTop.est_cost})`
+        : '建议去「我的冰箱」看看菜谱';
+    return {
+      kind: 'reply',
+      source: 'local',
+      summary: `${eaten}（今日已摄入 ${nut.totals.calories} kcal，剩余空间 ${nut.recommendations.calories_remaining} kcal）。${recPart}。`,
+      alarms: [],
+      transactions: [],
+      deletes: [],
+    };
+  }
+
   const isQuestion =
     /[?？]$/.test(text) ||
     /(吗[？?]?$|几[次个笔点顿]|多少|有什么|有啥|查一下|看看|统计|核对一下|是不是)/.test(text);
