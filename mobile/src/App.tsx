@@ -31,7 +31,9 @@ import {
   type UserProfile,
 } from './api';
 import {
+  exportLocalBackup,
   getRunMode,
+  importLocalBackup,
   parseWrapUpSmartText,
   setRunMode,
   store,
@@ -67,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.9';
+const APP_VERSION = 'v0.9.10';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2289,7 +2291,7 @@ export default function App() {
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>安卓原生安装包</div>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                  更新系统级全屏闹钟与权限引擎时下载安装
+                  直接覆盖安装可保留数据；卸载重装前请先备份
                 </div>
               </div>
               <button
@@ -2297,9 +2299,71 @@ export default function App() {
                 style={{ padding: '6px 12px', fontSize: 12 }}
                 onClick={() => window.open(remoteVer?.apkUrl || APK_DIRECT_URL, '_blank')}
               >
-                获取最新 APK
+                下载安卓安装包
               </button>
             </div>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>数据备份与恢复</div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 10 }}>
+              包含全部日程、账本流水、健康档案、食材与调料库存，重装前导出保存即可随时还原
+            </div>
+            <div className="btn-row" style={{ marginTop: 0 }}>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const json = exportLocalBackup();
+                  const blob = new Blob([json], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `xiaoman-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  if (navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(json).catch(() => {});
+                  }
+                  showToast('已导出备份文件并复制到剪贴板');
+                }}
+              >
+                导出备份文件
+              </button>
+              <label className="btn btn-soft" style={{ flex: 1, justifyContent: 'center', cursor: 'pointer' }}>
+                从文件恢复
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const res = importLocalBackup(String(reader.result || ''));
+                      showToast(res.message);
+                      if (res.ok) void refreshAll();
+                    };
+                    reader.readAsText(file);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            <button
+              className="btn btn-soft"
+              style={{ width: '100%', marginTop: 8, fontSize: 12 }}
+              onClick={() => {
+                const raw = window.prompt('请粘贴之前导出的 JSON 备份内容：');
+                if (!raw) return;
+                const res = importLocalBackup(raw);
+                showToast(res.message);
+                if (res.ok) void refreshAll();
+              }}
+            >
+              粘贴备份文本恢复
+            </button>
           </div>
 
           <div className="timeline-card">

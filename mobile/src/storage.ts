@@ -126,6 +126,34 @@ export function exportLocalBackup(): string {
   return JSON.stringify(loadLocal(), null, 2);
 }
 
+export function importLocalBackup(rawJson: string): { ok: boolean; message: string } {
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<LocalStoreState>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, message: '备份文件格式无效' };
+    }
+    const base = defaultLocalState();
+    const merged: LocalStoreState = {
+      nextId: typeof parsed.nextId === 'number' ? parsed.nextId : base.nextId,
+      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : base.transactions,
+      alarms: Array.isArray(parsed.alarms) ? parsed.alarms : base.alarms,
+      pantry: Array.isArray(parsed.pantry) ? parsed.pantry : base.pantry,
+      seasonings: Array.isArray(parsed.seasonings) ? parsed.seasonings : base.seasonings,
+      cookware: Array.isArray(parsed.cookware) ? parsed.cookware : base.cookware,
+      mealLogs: Array.isArray(parsed.mealLogs) ? parsed.mealLogs : base.mealLogs,
+      budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
+      profile: parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : base.profile,
+    };
+    saveLocal(merged);
+    return {
+      ok: true,
+      message: `恢复成功：${merged.alarms.length} 条日程、${merged.transactions.length} 笔账单、${merged.pantry.length} 项库存`,
+    };
+  } catch {
+    return { ok: false, message: '无法解析备份文件，请确认内容为小满生活导出的 JSON 备份' };
+  }
+}
+
 const nowIso = () => new Date().toISOString().slice(0, 19);
 
 /** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
