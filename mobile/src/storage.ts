@@ -734,25 +734,53 @@ export const store = {
       if (useTomorrow) baseDate.setDate(baseDate.getDate() + 1);
       const picked = useTomorrow ? template : upcomingToday;
 
-      // 为特产代销和复盘等关键日程附带可勾选子任务清单
+      // 根据当前冰箱与调料库，自动计算今晚做饭需要买的具体菜品（精确到g）
+      const dbNow = loadLocal();
+      const mySeasonings = dbNow.seasonings || [];
+      const dinnerRecipe = RICH_RECIPES.find((r) => r.mode === 'home') || RICH_RECIPES[0];
+      const missingMain = dinnerRecipe.ingredients_detail
+        .filter(
+          (i) =>
+            i.group === '主料' &&
+            !dbNow.pantry.some((p) => i.name.includes(p.name) || p.name.includes(i.name)),
+        )
+        .map((i) => `${i.name} ${i.amount}`);
+      const missingSeas = dinnerRecipe.ingredients_detail
+        .filter((i) => i.group === '调料' && !mySeasonings.some((s) => i.name.includes(s)))
+        .map((i) => `调料:${i.name} ${i.amount}`);
+      const groceryChecklist = [...missingMain, ...missingSeas];
+      const groceryDesc =
+        groceryChecklist.length > 0
+          ? `今晚做「${dinnerRecipe.dish_name.split('配')[0]}」，需买：${groceryChecklist.join('、')}`
+          : '冰箱食材已齐，可顺路补充水果或鸡蛋';
+
+      // 为特产代销、跑单与买菜等日程附带可勾选子任务清单
       for (const [h, m, title, description, task_type, tx_type, category] of picked) {
         const t = new Date(baseDate);
         t.setHours(h, m, 0, 0);
-        const subtasks: SubTask[] = title.includes('核对订单发厂家')
-          ? [
-              { id: 'st1', title: '导出今日客户订单与收货地址', done: false },
-              { id: 'st2', title: '发给厂家对接人确认一件代发', done: false },
-              { id: 'st3', title: '回填快递单号并记入代销利润', done: false },
-            ]
-          : title.includes('跑单收工')
-            ? [
-                { id: 'st1', title: '核对本时段跑单总流水', done: false },
-                { id: 'st2', title: '记入账本并检查电瓶/油量', done: false },
-              ]
-            : [];
+        const finalDesc = task_type === 'grocery' ? groceryDesc : description;
+        const subtasks: SubTask[] =
+          task_type === 'grocery'
+            ? groceryChecklist.map((item, idx) => ({
+                id: `buy_${idx}`,
+                title: item,
+                done: false,
+              }))
+            : title.includes('核对订单发厂家')
+              ? [
+                  { id: 'st1', title: '导出今日客户订单与收货地址', done: false },
+                  { id: 'st2', title: '发给厂家对接人确认一件代发', done: false },
+                  { id: 'st3', title: '回填快递单号并记入代销利润', done: false },
+                ]
+              : title.includes('跑单收工')
+                ? [
+                    { id: 'st1', title: '核对本时段跑单总流水', done: false },
+                    { id: 'st2', title: '记入账本并检查电瓶/油量', done: false },
+                  ]
+                : [];
         await this.createAlarm({
           title,
-          description,
+          description: finalDesc,
           task_type,
           priority: task_type === 'bill' ? 'high' : 'medium',
           subtasks,

@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.5.5';
+const APP_VERSION = 'v0.6.0';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -736,7 +736,9 @@ export default function App() {
                 return (
                   <div key={alarm.id} className="tl-row">
                     <div className="tl-axis">
-                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
+                      {timelineFilter === 'all' && (
+                        <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
+                      )}
                       <span className="tl-time">{timeStr}</span>
                       <span className={`tl-dot ${isOverdue ? 'overdue' : ''}`} />
                       {!isLast && <span className="tl-line" />}
@@ -744,43 +746,33 @@ export default function App() {
                     <div className="tl-content">
                       <div
                         className={`timeline-card ${isOverdue ? 'overdue' : ''}`}
-                        style={{ borderLeft: `4px solid ${priColor}` }}
+                        style={{ borderLeft: `3.5px solid ${priColor}`, padding: '14px 15px' }}
                       >
                         <div className="row-between">
                           <span className={`scene-tag ${scene.cls}`}>
-                            {alarm.task_type === 'grocery' && <ShoppingBasket size={12} />}
-                            {alarm.task_type === 'meal' && <Utensils size={12} />}
-                            {alarm.task_type === 'bill' && <Receipt size={12} />}
-                            {alarm.task_type === 'general' && <BellRing size={12} />}
+                            {alarm.task_type === 'grocery' && <ShoppingBasket size={11} />}
+                            {alarm.task_type === 'meal' && <Utensils size={11} />}
+                            {alarm.task_type === 'bill' && <Receipt size={11} />}
+                            {alarm.task_type === 'general' && <BellRing size={11} />}
                             {scene.label}
                           </span>
-                          <span className={`status-pill ${isOverdue ? 'overdue' : ''}`}>
-                            {isOverdue
-                              ? '已到点'
-                              : alarm.status === 'snoozed'
-                                ? `推迟${alarm.remind_count}次`
-                                : '待执行'}
+                          <span style={{ fontSize: 11, color: isOverdue ? 'var(--red)' : 'var(--muted)', fontWeight: 600 }}>
+                            {alarm.remind_enabled === false ? '🔕 静音' : '🔔 响铃'}
+                            {isOverdue ? ' · 已到点' : ''}
                           </span>
                         </div>
 
                         <div
-                          style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8, cursor: 'pointer' }}
+                          style={{ fontSize: 15.5, fontWeight: 700, marginTop: 9, cursor: 'pointer', lineHeight: 1.35 }}
                           onClick={() => openAdjustModal(alarm)}
                         >
                           {alarm.title}
                         </div>
                         {alarm.description ? (
-                          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 5, lineHeight: 1.45 }}>
                             {alarm.description}
                           </div>
                         ) : null}
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 6 }}>
-                          {alarm.remind_enabled === false
-                            ? '🔕 静音（不响铃）'
-                            : alarm.lead_minutes
-                              ? `🔔 提前 ${alarm.lead_minutes} 分钟响铃`
-                              : '🔔 准点响铃提醒'}
-                        </div>
 
                         {alarm.subtasks && alarm.subtasks.length > 0 && (
                           <div
@@ -818,7 +810,7 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="btn-row">
+                        <div className="btn-row" style={{ marginTop: 12 }}>
                           <button
                             className={`btn ${
                               alarm.task_type === 'meal'
@@ -827,36 +819,22 @@ export default function App() {
                                   ? 'btn-green'
                                   : 'btn-primary'
                             }`}
-                            style={{ flex: 1, padding: '9px 10px' }}
+                            style={{ flex: 1, padding: '9px 12px' }}
                             onClick={() => openSmartComplete(alarm)}
                           >
                             <CheckCircle2 size={15} />
                             {alarm.task_type === 'grocery'
-                              ? '买完了'
+                              ? '去买菜核对'
                               : alarm.task_type === 'meal'
-                                ? '去吃饭'
+                                ? '选菜看做法'
                                 : '完成'}
                           </button>
                           <button
                             className="btn btn-soft"
-                            style={{ padding: '9px 10px' }}
+                            style={{ padding: '9px 14px' }}
                             onClick={() => openAdjustModal(alarm)}
                           >
-                            调时间
-                          </button>
-                          <button
-                            className="btn btn-soft"
-                            style={{ padding: '9px 10px', color: 'var(--muted)' }}
-                            onClick={() => openAdjustModal(alarm)}
-                          >
-                            不接受
-                          </button>
-                          <button
-                            className="btn btn-danger-soft"
-                            style={{ padding: '9px 9px' }}
-                            onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
-                          >
-                            <Trash2 size={14} />
+                            调整 / 不接受
                           </button>
                         </div>
                       </div>
@@ -2053,6 +2031,18 @@ export default function App() {
                 }
               >
                 不接受本次
+              </button>
+              <button
+                className="btn btn-danger-soft"
+                onClick={() =>
+                  void store.deleteAlarm(adjustModalAlarm.id).then(() => {
+                    setAdjustModalAlarm(null);
+                    showToast('已删除该日程');
+                    void refreshAll();
+                  })
+                }
+              >
+                <Trash2 size={14} />
               </button>
             </div>
           </div>
