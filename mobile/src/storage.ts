@@ -1,5 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import {
+  callLlmAgent,
+  getLlmConfig,
   getWebDavConfig,
   loadNativeVaultBackup,
   runWebDavSync,
@@ -44,6 +46,9 @@ export interface AppSettingsSnapshot {
   apiBase?: string;
   dark?: boolean;
   pinCode?: string;
+  customExpenseCats?: string[];
+  customIncomeCats?: string[];
+  customAccounts?: string[];
 }
 
 interface LocalStoreState {
@@ -148,11 +153,23 @@ function scheduleWebDavAutoUpload(json: string): void {
 }
 
 function readAppSettingsSnapshot(): AppSettingsSnapshot {
+  const readList = (k: string): string[] => {
+    try {
+      const raw = localStorage.getItem(k);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : [];
+    } catch {
+      return [];
+    }
+  };
   return {
     runMode: getRunMode(),
     apiBase: getApiBase(),
     dark: localStorage.getItem(DARK_KEY) === '1',
     pinCode: localStorage.getItem(PIN_KEY) || '',
+    customExpenseCats: readList('lifeledger_custom_expense_cats'),
+    customIncomeCats: readList('lifeledger_custom_income_cats'),
+    customAccounts: readList('lifeledger_custom_accounts'),
   };
 }
 
@@ -170,6 +187,15 @@ function applyAppSettingsSnapshot(settings?: AppSettingsSnapshot): void {
   if (typeof settings.pinCode === 'string') {
     if (settings.pinCode) localStorage.setItem(PIN_KEY, settings.pinCode);
     else localStorage.removeItem(PIN_KEY);
+  }
+  if (Array.isArray(settings.customExpenseCats)) {
+    localStorage.setItem('lifeledger_custom_expense_cats', JSON.stringify(settings.customExpenseCats));
+  }
+  if (Array.isArray(settings.customIncomeCats)) {
+    localStorage.setItem('lifeledger_custom_income_cats', JSON.stringify(settings.customIncomeCats));
+  }
+  if (Array.isArray(settings.customAccounts)) {
+    localStorage.setItem('lifeledger_custom_accounts', JSON.stringify(settings.customAccounts));
   }
 }
 
@@ -1174,40 +1200,223 @@ export const store = {
 
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
     const text = rawText.trim();
-    if (getRunMode() === 'online') {
-      if (isCustomBackend()) return api.aiCommand(text);
+    if (!text) return { action: 'noop', message: '请输入具体指令或问题' };
+    if (getRunMode() === 'online' && isCustomBackend()) {
+      return api.aiCommand(text);
+    }
+
+    const db = loadLocal();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const now = new Date();
+    const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+    // 0. 若已配置 DeepSeek / 大模型 API Key，优先由具备上下文记忆的原生 Agent 处理
+    if (Capacitor.isNativePlatform()) {
       try {
-        const res = await fetch('https://life-ledger-alarm.vercel.app/api/ai/command', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }),
-        });
-        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-          const data = (await res.json()) as {
-            action: string;
-            message: string;
-            alarms?: Array<{ title: string; description: string; task_type: TaskType; remind_at: string; tx_type?: 'income' | 'expense'; category?: string }>;
-            alarm?: { title: string; description: string; task_type: TaskType; remind_at: string };
-            transaction?: { tx_type: 'expense' | 'income'; amount: number; category: string; account: string; note: string };
-          };
-          if (data.action === 'plan_day' && data.alarms) {
-            for (const a of data.alarms) await this.createAlarm(a);
-          } else if (data.action === 'create_alarm' && data.alarm) {
-            await this.createAlarm(data.alarm);
-          } else if (data.action === 'transaction' && data.transaction) {
-            await this.createTransaction(data.transaction);
+        const llmCfg = await getLlmConfig();
+        if (llmCfg.apiKey) {
+          const todayAlarms = db.alarms
+            .filter((a) => a.remind_at.startsWith(todayPrefix))
+            .map((a) => ({
+              id: a.id,
+              title: a.title,
+              type: a.task_type,
+              start: a.remind_at,
+              end: a.end_at || '',
+              status: a.status,
+            }));
+          const todayTx = db.transactions.filter((t) => t.tx_time.startsWith(todayPrefix));
+          const pantrySummary = db.pantry.map((p) => `${p.name}(${p.quantity})`).join('、') || '空';
+          const systemPrompt =
+            '你是「小满生活」App 的个人智能 Agent。你必须只输出严格合法的 JSON（不要 markdown 代码块）。\n' +
+            '可用 action：\n' +
+            '1) {"action":"reply","message":"简明准确的中文回答"} —— 当用户在提问、查询、核对、或已有同类日程时使用；\n' +
+            '2) {"action":"delete_alarms","ids":[数字id],"message":"已为你清理..."} —— 当用户要求删除/去重多余日程时使用；\n' +
+            '3) {"action":"create_alarm","alarm":{"title":"","description":"","task_type":"general|meal|grocery|bill","remind_at":"YYYY-MM-DDTHH:mm:00","end_at":"YYYY-MM-DDTHH:mm:00"},"message":"..."} —— 绝不安排与现有未完成日程冲突或同餐次重复的日程；\n' +
+            '4) {"action":"transaction","transaction":{"tx_type":"expense|income","amount":数字,"category":"餐饮|买菜|跑单收入|跑单成本|特产代销|其他","account":"微信|支付宝|信用卡|银行卡","note":""},"message":"..."} —— 当用户在记账时使用；\n' +
+            '5) {"action":"plan_day","message":"..."} —— 仅当用户明确要求规划/安排全天或剩余日程时使用。';
+          const userPrompt =
+            `当前时间：${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}\n` +
+            `今日日程(${todayAlarms.length}项)：${JSON.stringify(todayAlarms)}\n` +
+            `今日收支(${todayTx.length}笔)：${JSON.stringify(todayTx.map((t) => ({ type: t.tx_type, amount: t.amount, cat: t.category, note: t.note })))}\n` +
+            `冰箱库存：${pantrySummary}\n` +
+            `用户输入：${text}`;
+
+          const aiRes = await callLlmAgent({ systemPrompt, userPrompt });
+          if (aiRes.ok && aiRes.content) {
+            const rawJson = aiRes.content
+              .trim()
+              .replace(/^```(?:json)?/i, '')
+              .replace(/```$/i, '')
+              .trim();
+            const parsed = JSON.parse(rawJson) as {
+              action?: string;
+              message?: string;
+              ids?: number[];
+              alarm?: {
+                title: string;
+                description?: string;
+                task_type?: TaskType;
+                remind_at: string;
+                end_at?: string;
+              };
+              transaction?: {
+                tx_type: 'expense' | 'income';
+                amount: number;
+                category: string;
+                account?: string;
+                note?: string;
+              };
+            };
+            if (parsed.action === 'reply' && parsed.message) {
+              return { action: 'query', message: parsed.message };
+            }
+            if (parsed.action === 'delete_alarms' && Array.isArray(parsed.ids) && parsed.ids.length > 0) {
+              const idSet = new Set(parsed.ids.map((n) => Number(n)));
+              db.alarms = db.alarms.filter((a) => !idSet.has(a.id));
+              saveLocal(db);
+              return { action: 'query', message: parsed.message || `已清理 ${idSet.size} 项多余日程` };
+            }
+            if (parsed.action === 'create_alarm' && parsed.alarm?.title && parsed.alarm?.remind_at) {
+              const conflicts = this.findConflicts(null, parsed.alarm.remind_at, parsed.alarm.end_at || '');
+              if (conflicts.length > 0) {
+                return {
+                  action: 'query',
+                  message: `AI 建议时间与「${conflicts[0].title}」冲突，已自动拦截避免叠加。`,
+                };
+              }
+              await this.createAlarm({
+                title: parsed.alarm.title,
+                description: parsed.alarm.description || '由 DeepSeek Agent 创建',
+                task_type: parsed.alarm.task_type || 'general',
+                remind_at: parsed.alarm.remind_at,
+                end_at: parsed.alarm.end_at,
+              });
+              return { action: 'create_alarm', message: parsed.message || `已创建：${parsed.alarm.title}` };
+            }
+            if (parsed.action === 'transaction' && parsed.transaction && parsed.transaction.amount > 0) {
+              const tx = await this.createTransaction({
+                tx_type: parsed.transaction.tx_type || 'expense',
+                amount: Number(parsed.transaction.amount),
+                category: parsed.transaction.category || '其他',
+                account: parsed.transaction.account || '微信',
+                note: parsed.transaction.note || text,
+              });
+              return {
+                action: 'transaction',
+                message: parsed.message || `已记账：${tx.category} ¥${tx.amount}`,
+              };
+            }
+            // 若 AI 返回 plan_day，继续往下走带防重过滤的本地排程器
           }
-          return { action: data.action, message: data.message };
         }
       } catch {
-        // 云端不可达时平滑降级到本地解析
+        // AI 解析异常或超时，平滑降级到本地防重引擎
       }
     }
 
-    // 本地离线模式同样支持：午晚高峰跑单 + 特产一件代销 + 科学饮食（仅排尚未过点的时段）
+    const detectMealSlot = (title: string, remindAt: string): 'breakfast' | 'lunch' | 'dinner' | '' => {
+      if (/(早午饭|午饭|午餐|中午饭)/.test(title)) return 'lunch';
+      if (/(晚饭|晚餐|夜宵)/.test(title)) return 'dinner';
+      if (/(早饭|早餐)/.test(title)) return 'breakfast';
+      if (/(吃饭|做饭|用餐)/.test(title)) {
+        const hh = Number((remindAt || '').slice(11, 13));
+        if (!Number.isNaN(hh)) {
+          if (hh < 10) return 'breakfast';
+          if (hh < 16) return 'lunch';
+          return 'dinner';
+        }
+      }
+      return '';
+    };
+
+    const detectRoutineKey = (title: string): string => {
+      const mealSlot = detectMealSlot(title, '');
+      if (mealSlot) return `meal:${mealSlot}`;
+      if (/起床/.test(title)) return 'wakeup';
+      if (/打扫|洗衣/.test(title)) return 'clean';
+      if (/发圈|选品/.test(title)) return 'promote';
+      if (/午高峰跑单/.test(title)) return 'run_noon';
+      if (/晚高峰跑单/.test(title)) return 'run_evening';
+      if (/核对订单|发厂家/.test(title)) return 'ship';
+      if (/买菜/.test(title)) return 'grocery';
+      if (/收衣服|收支核对/.test(title)) return 'wrapup';
+      if (/洗漱.*休息|睡觉/.test(title)) return 'sleep';
+      return '';
+    };
+
+    // 1. 优先识别“去重/清理重复”指令
+    if (/(去重|清理重复|合并重复)/.test(text)) {
+      const seen = new Set<string>();
+      const kept: AlarmItem[] = [];
+      let removed = 0;
+      for (const a of db.alarms) {
+        if (a.status === 'done' || a.status === 'skipped' || !a.remind_at.startsWith(todayPrefix)) {
+          kept.push(a);
+          continue;
+        }
+        const key = detectRoutineKey(a.title) || `title:${a.title.trim()}`;
+        if (seen.has(key)) {
+          removed += 1;
+          continue;
+        }
+        seen.add(key);
+        kept.push(a);
+      }
+      if (removed > 0) {
+        db.alarms = kept;
+        saveLocal(db);
+      }
+      return {
+        action: 'query',
+        message: removed > 0 ? `已为你清理今日 ${removed} 条重复日程，保留唯一项` : '今日暂无重复日程',
+      };
+    }
+
+    // 2. 优先识别“提问 / 查询 / 核对”语句，绝不误触发新增
+    const isQuestion =
+      /[?？]$/.test(text) ||
+      /(吗[？?]?$|几[次个笔点顿]|多少|有什么|有啥|查一下|看看|统计|核对一下|是不是)/.test(text);
+    if (isQuestion && !/(提醒我|帮我记|记一笔)/.test(text)) {
+      const todayAlarms = db.alarms.filter((a) => a.remind_at.startsWith(todayPrefix));
+      if (/(吃饭|餐|早饭|午饭|晚饭|吃法)/.test(text)) {
+        const mealAlarms = todayAlarms.filter(
+          (a) => a.task_type === 'meal' || Boolean(detectMealSlot(a.title, a.remind_at)),
+        );
+        if (mealAlarms.length === 0) {
+          return { action: 'query', message: '今天目前还没有安排吃饭/做饭日程。' };
+        }
+        const detail = mealAlarms
+          .map((a) => `${a.remind_at.slice(11, 16)} ${a.title.replace(/^开始(做)?/, '')}`)
+          .join('、');
+        const extra = mealAlarms.length >= 3 ? '（如有多余重复项，可输入“清理重复”一键去重）' : '';
+        return {
+          action: 'query',
+          message: `今天共安排了 ${mealAlarms.length} 次饮食日程：${detail}${extra}`,
+        };
+      }
+      if (/(花|赚|收入|支出|账|结余|钱)/.test(text)) {
+        const todayTx = db.transactions.filter((t) => t.tx_time.startsWith(todayPrefix));
+        const inc = todayTx.filter((t) => t.tx_type === 'income').reduce((s, t) => s + t.amount, 0);
+        const exp = todayTx.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
+        return {
+          action: 'query',
+          message: `今日已记 ${todayTx.length} 笔：收入 ¥${inc.toFixed(0)}，支出 ¥${exp.toFixed(0)}，结余 ¥${(inc - exp).toFixed(0)}。`,
+        };
+      }
+      const pendingToday = todayAlarms.filter((a) => a.status === 'pending' || a.status === 'snoozed');
+      let conflictCount = 0;
+      for (const a of pendingToday) {
+        if (this.findConflicts(a.id, a.remind_at, a.end_at || '').length > 0) conflictCount += 1;
+      }
+      return {
+        action: 'query',
+        message: `今日共 ${todayAlarms.length} 项日程（待办 ${pendingToday.length} 项${conflictCount > 0 ? `，其中 ${conflictCount} 项存在时间重叠` : '，无时间冲突'}）。`,
+      };
+    }
+
+    // 3. 一键智能规划（只排尚未过点、且今日尚未排过的同类项，并严格避开冲突）
     if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
       const toIso = (d: Date) =>
         `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 
@@ -1225,7 +1434,6 @@ export const store = {
         [22, 30, 23, 0, '洗漱准备休息', '放下手机早点睡，明天精神饱满', 'general', undefined, undefined],
       ];
 
-      // 只挑选今天当前时间之后的节点；若今天所有节点都已过（22点后），则排明天全天
       const upcomingToday = template.filter(([h, m]) => {
         const t = new Date(now);
         t.setHours(h, m, 0, 0);
@@ -1235,18 +1443,33 @@ export const store = {
       const baseDate = new Date(now);
       const useTomorrow = upcomingToday.length === 0;
       if (useTomorrow) baseDate.setDate(baseDate.getDate() + 1);
+      const targetDayPrefix = `${baseDate.getFullYear()}-${pad(baseDate.getMonth() + 1)}-${pad(baseDate.getDate())}`;
       const picked = useTomorrow ? template : upcomingToday;
 
-      // 根据当前冰箱与调料库，自动计算今晚做饭需要买的具体菜品（精确到g）
+      // 统计目标日期已有的餐次与日常类别，防止同餐次/同日常重复排入
+      const existingKeys = new Set<string>();
+      for (const a of db.alarms) {
+        if (a.remind_at.startsWith(targetDayPrefix) && a.status !== 'skipped') {
+          const rk = detectRoutineKey(a.title) || detectMealSlot(a.title, a.remind_at);
+          if (rk) existingKeys.add(rk.startsWith('meal:') || !rk.includes(':') ? rk : rk);
+          const ms = detectMealSlot(a.title, a.remind_at);
+          if (ms) existingKeys.add(`meal:${ms}`);
+        }
+      }
+
       const rec = this.getSmartGroceryRecommendation();
       const groceryChecklist = rec.checklist;
       const groceryDesc =
         groceryChecklist.length > 0 ? rec.reason : '冰箱食材与调料已齐，可顺路补充水果或鸡蛋';
 
-      // 为特产代销、跑单与买菜等日程附带可勾选子任务清单，并严格跳过已冲突的时段
       let addedCount = 0;
-      let skippedConflictCount = 0;
+      let skippedCount = 0;
       for (const [h, m, eh, em, title, description, task_type, tx_type, category] of picked) {
+        const rk = detectRoutineKey(title);
+        if (rk && existingKeys.has(rk)) {
+          skippedCount += 1;
+          continue;
+        }
         const t = new Date(baseDate);
         t.setHours(h, m, 0, 0);
         const et = new Date(baseDate);
@@ -1254,9 +1477,8 @@ export const store = {
         const startIso = toIso(t);
         const endIso = toIso(et);
 
-        // 若该时段已与现有未完成日程时间冲突，则不重复硬排
         if (this.findConflicts(null, startIso, endIso).length > 0) {
-          skippedConflictCount += 1;
+          skippedCount += 1;
           continue;
         }
 
@@ -1291,28 +1513,30 @@ export const store = {
           tx_type,
           category,
         });
+        if (rk) existingKeys.add(rk);
         addedCount += 1;
       }
       if (addedCount === 0) {
         return {
           action: 'plan_day',
-          message: `当前时段均已有安排（跳过 ${skippedConflictCount} 项冲突），如需重排请点「清空重排」`,
+          message: `当前时段已有同类安排或存在时间冲突（已自动过滤 ${skippedCount} 项），未重复新增`,
         };
       }
       return {
         action: 'plan_day',
         message: useTomorrow
           ? `今日时段已过，已为你排好明日 ${addedCount} 项日常！`
-          : skippedConflictCount > 0
-            ? `已补充排入 ${addedCount} 项空闲时段（自动避开 ${skippedConflictCount} 项冲突）`
+          : skippedCount > 0
+            ? `已智能补全 ${addedCount} 项空闲时段（自动跳过 ${skippedCount} 项重复或冲突）`
             : `已为你排好今日剩余 ${addedCount} 项完整起居与工作日常！`,
       };
     }
 
-    if (/(提醒|闹铃|闹钟|买菜|吃饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
+    // 4. 单条日程指令（按餐次与时间冲突防重）
+    if (/(提醒|闹铃|闹钟|买菜|吃饭|早饭|午饭|晚饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
       const task_type: TaskType = text.includes('买菜')
         ? 'grocery'
-        : /(吃饭|午饭|晚饭|早餐)/.test(text)
+        : /(吃饭|早饭|午饭|晚饭|早餐|午餐|晚餐)/.test(text)
           ? 'meal'
           : text.includes('还')
             ? 'bill'
@@ -1326,6 +1550,29 @@ export const store = {
       const remindAt = new Date(target.getTime() - target.getTimezoneOffset() * 60000)
         .toISOString()
         .slice(0, 19);
+      const dayKey = remindAt.slice(0, 10);
+      const newSlot = detectMealSlot(text, remindAt);
+      if (newSlot) {
+        const dup = db.alarms.find(
+          (a) =>
+            a.remind_at.startsWith(dayKey) &&
+            a.status !== 'skipped' &&
+            detectMealSlot(a.title, a.remind_at) === newSlot,
+        );
+        if (dup) {
+          return {
+            action: 'query',
+            message: `当天 ${dup.remind_at.slice(11, 16)} 已有「${dup.title}」，已为你跳过重复添加。`,
+          };
+        }
+      }
+      const conflicts = this.findConflicts(null, remindAt, '');
+      if (conflicts.length > 0) {
+        return {
+          action: 'query',
+          message: `该时间与「${conflicts[0].title}」(${conflicts[0].remind_at.slice(11, 16)}) 冲突，请换个时间或点击「+ 新增日程」调整。`,
+        };
+      }
       await this.createAlarm({ title: text, description: '由智能指令创建', task_type, remind_at: remindAt });
       return { action: 'create_alarm', message: `已添加日程：${text}` };
     }

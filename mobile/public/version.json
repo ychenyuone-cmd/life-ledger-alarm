@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.1.9",
-  "apkVersion": "2.1.9",
+  "webVersion": "v2.2.0",
+  "apkVersion": "2.2.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.1.9 个人健康页彻底聚焦身体需求与营养缺口（不再混入冰箱空空提示），同时包含 v2.1.8 锁屏唤醒与悬浮窗代偿锁屏弹屏优化。"
+  "releaseNotes": "v2.2.0 重大升级：1) 接入 DeepSeek / OpenAI 兼容大模型 Agent（带日程/冰箱/账本上下文记忆）；2) 本地引擎同步升级问句识别与早中晚吃饭防重过滤；3) 日程与记账补齐「+ 新增日程 / + 新增分类 / + 新增账户」按钮。"
 }

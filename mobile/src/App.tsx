@@ -44,10 +44,12 @@ import {
   type DailyBrief,
 } from './storage';
 import {
+  callLlmAgent,
   checkRemoteVersionJson,
   consumePendingAlarmAction,
   downloadAndInstallApk,
   getAlarmPermissionStatus,
+  getLlmConfig,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
   getWebDavConfig,
@@ -58,6 +60,7 @@ import {
   requestAlarmPermissions,
   requestOrOpenAlarmPermission,
   runWebDavSync,
+  saveLlmConfig,
   saveSelectedRingtone,
   saveWebDavConfig,
   scheduleTestAlarm5Sec,
@@ -78,7 +81,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.9';
+const APP_VERSION = 'v2.2.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -213,6 +216,30 @@ export default function App() {
   const [txCategory, setTxCategory] = useState('餐饮');
   const [txAccount, setTxAccount] = useState('微信');
   const [txNote, setTxNote] = useState('');
+  const [customExpenseCats, setCustomExpenseCats] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lifeledger_custom_expense_cats');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [customIncomeCats, setCustomIncomeCats] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lifeledger_custom_income_cats');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [customAccounts, setCustomAccounts] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lifeledger_custom_accounts');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [profHeight, setProfHeight] = useState(172);
   const [profWeight, setProfWeight] = useState(65);
@@ -231,6 +258,10 @@ export default function App() {
   const [webDavAuto, setWebDavAuto] = useState(true);
   const [webDavLastSync, setWebDavLastSync] = useState('');
   const [webDavBusy, setWebDavBusy] = useState(false);
+  const [llmEndpoint, setLlmEndpoint] = useState('https://api.deepseek.com/chat/completions');
+  const [llmModel, setLlmModel] = useState('deepseek-chat');
+  const [llmApiKey, setLlmApiKey] = useState('');
+  const [llmBusy, setLlmBusy] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const [currentMonth, setCurrentMonth] = useState<string>(() => {
@@ -245,11 +276,12 @@ export default function App() {
   };
 
   const refreshPermissions = useCallback(async () => {
-    const [st, rt, guard, dav] = await Promise.all([
+    const [st, rt, guard, dav, llm] = await Promise.all([
       getAlarmPermissionStatus(),
       getRingtoneSettings(),
       getScheduledAlarmsInfo(),
       getWebDavConfig(),
+      getLlmConfig(),
     ]);
     setPermStatus(st);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
@@ -261,6 +293,9 @@ export default function App() {
     setWebDavPass(dav.password || '');
     setWebDavAuto(dav.autoSync);
     setWebDavLastSync(dav.lastSyncAt || '');
+    setLlmEndpoint(llm.endpoint || 'https://api.deepseek.com/chat/completions');
+    setLlmModel(llm.model || 'deepseek-chat');
+    setLlmApiKey(llm.apiKey || '');
 
     const pendingAction = await consumePendingAlarmAction();
     if (pendingAction) {
@@ -491,6 +526,13 @@ export default function App() {
         setPinCode(localStorage.getItem('lifeledger_pin_code') || '');
         setRunModeState(getRunMode());
         setServerInput(getApiBase());
+        try {
+          setCustomExpenseCats(JSON.parse(localStorage.getItem('lifeledger_custom_expense_cats') || '[]'));
+          setCustomIncomeCats(JSON.parse(localStorage.getItem('lifeledger_custom_income_cats') || '[]'));
+          setCustomAccounts(JSON.parse(localStorage.getItem('lifeledger_custom_accounts') || '[]'));
+        } catch {
+          // ignore
+        }
       }
       const [sumData, txData, alarmData, nutData, pantryData, profData, briefData] = await Promise.all([
         store.getSummary(currentMonth),
@@ -1280,33 +1322,42 @@ export default function App() {
             <span className="section-title">
               <CalendarClock size={18} color="var(--primary)" /> 生活时间轴
             </span>
-            {alarms.length === 0 ? (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <button
-                className="btn btn-soft"
-                style={{ fontSize: 12, padding: '7px 11px' }}
-                onClick={() =>
-                  void store.runAiCommand('安排今天日常').then((r) => {
-                    showToast(r.message);
-                    void refreshAll();
-                  })
-                }
+                className="btn btn-primary"
+                style={{ fontSize: 12, padding: '6px 11px' }}
+                onClick={() => setShowAddAlarm(true)}
               >
-                <Sparkles size={14} color="var(--primary)" /> 智能规划
+                <Plus size={14} /> 新增日程
               </button>
-            ) : (
-              <button
-                className="btn btn-soft"
-                style={{ fontSize: 11.5, padding: '6px 10px', color: 'var(--muted)' }}
-                onClick={() =>
-                  void store.clearAlarms().then(() => {
-                    showToast('已清空当前日程');
-                    void refreshAll();
-                  })
-                }
-              >
-                清空日程
-              </button>
-            )}
+              {alarms.length === 0 ? (
+                <button
+                  className="btn btn-soft"
+                  style={{ fontSize: 12, padding: '6px 10px' }}
+                  onClick={() =>
+                    void store.runAiCommand('安排今天日常').then((r) => {
+                      showToast(r.message);
+                      void refreshAll();
+                    })
+                  }
+                >
+                  <Sparkles size={14} color="var(--primary)" /> 智能规划
+                </button>
+              ) : (
+                <button
+                  className="btn btn-soft"
+                  style={{ fontSize: 11.5, padding: '6px 10px', color: 'var(--muted)' }}
+                  onClick={() =>
+                    void store.clearAlarms().then(() => {
+                      showToast('已清空当前日程');
+                      void refreshAll();
+                    })
+                  }
+                >
+                  清空日程
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="chip-group" style={{ marginTop: 0, marginBottom: 6 }}>
@@ -2843,6 +2894,91 @@ export default function App() {
               <button className="btn btn-soft" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => setDark((d) => !d)}>
                 {dark ? '已开启（切浅色）' : '已关闭（切深色）'}
               </button>
+            </div>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div className="row-between" style={{ marginBottom: 4 }}>
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>AI 智能 Agent（DeepSeek / 大模型）</div>
+              <span className={`pill ${llmApiKey ? 'pill-green' : 'pill-muted'}`} style={{ fontSize: 11 }}>
+                {llmApiKey ? '已接入 Agent' : '未配置'}
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>
+              填入 DeepSeek API Key 后，顶部输入框将升级为具备日程/冰箱/账本上下文记忆的智能 Agent，精准识别提问、清理重复、避冲突排程与记账（Key 仅存手机本地沙盒）。
+            </div>
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 11.5 }}>API 接口地址（兼容 OpenAI 格式）</label>
+              <input
+                value={llmEndpoint}
+                onChange={(e) => setLlmEndpoint(e.target.value)}
+                placeholder="https://api.deepseek.com/chat/completions"
+              />
+            </div>
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 11.5 }}>模型名称</label>
+              <input
+                value={llmModel}
+                onChange={(e) => setLlmModel(e.target.value)}
+                placeholder="deepseek-chat"
+              />
+            </div>
+            <div className="field-row" style={{ marginBottom: 10 }}>
+              <label style={{ fontSize: 11.5 }}>DeepSeek API Key</label>
+              <input
+                type="password"
+                value={llmApiKey}
+                onChange={(e) => setLlmApiKey(e.target.value)}
+                placeholder="sk-..."
+              />
+            </div>
+            <div className="btn-row" style={{ marginTop: 0 }}>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                disabled={llmBusy}
+                onClick={async () => {
+                  setLlmBusy(true);
+                  const testRes = await callLlmAgent({
+                    endpoint: llmEndpoint,
+                    model: llmModel,
+                    apiKey: llmApiKey,
+                    systemPrompt: '只回复两个字：正常',
+                    userPrompt: '连接测试',
+                  });
+                  if (testRes.ok) {
+                    await saveLlmConfig({
+                      endpoint: llmEndpoint,
+                      model: llmModel,
+                      apiKey: llmApiKey,
+                    });
+                    showToast('DeepSeek Agent 连接成功并已保存！');
+                  } else {
+                    showToast(testRes.message || '连接失败，请检查 API Key');
+                  }
+                  setLlmBusy(false);
+                }}
+              >
+                {llmBusy ? '测试连接中…' : '测试并启用 Agent'}
+              </button>
+              {llmApiKey && (
+                <button
+                  className="btn btn-soft"
+                  style={{ fontSize: 12, color: 'var(--danger)' }}
+                  disabled={llmBusy}
+                  onClick={async () => {
+                    await saveLlmConfig({
+                      endpoint: llmEndpoint,
+                      model: llmModel,
+                      apiKey: '',
+                    });
+                    setLlmApiKey('');
+                    showToast('已清除 API Key（将使用本地防重智能引擎）');
+                  }}
+                >
+                  清除 Key
+                </button>
+              )}
             </div>
           </div>
 
@@ -4623,19 +4759,64 @@ export default function App() {
               value={txAmount}
               onChange={(e) => setTxAmount(e.target.value)}
             />
-            <div className="chip-group">
-              {(txType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10, marginBottom: 2 }}>项目分类</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {Array.from(
+                new Set([
+                  ...(txType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES),
+                  ...(txType === 'expense' ? customExpenseCats : customIncomeCats),
+                ]),
+              ).map((c) => (
                 <button key={c} className={`chip ${txCategory === c ? 'selected' : ''}`} onClick={() => setTxCategory(c)}>
                   {c}
                 </button>
               ))}
+              <button
+                className="chip"
+                style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
+                onClick={() => {
+                  const name = window.prompt(`新增${txType === 'expense' ? '支出' : '收入'}分类名称：`)?.trim();
+                  if (!name) return;
+                  if (txType === 'expense') {
+                    const next = Array.from(new Set([...customExpenseCats, name]));
+                    setCustomExpenseCats(next);
+                    localStorage.setItem('lifeledger_custom_expense_cats', JSON.stringify(next));
+                  } else {
+                    const next = Array.from(new Set([...customIncomeCats, name]));
+                    setCustomIncomeCats(next);
+                    localStorage.setItem('lifeledger_custom_income_cats', JSON.stringify(next));
+                  }
+                  setTxCategory(name);
+                  syncSettingsSnapshot();
+                  showToast(`已新增分类「${name}」`);
+                }}
+              >
+                + 新增分类
+              </button>
             </div>
-            <div className="chip-group">
-              {ACCOUNTS.map((acc) => (
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10, marginBottom: 2 }}>资金账户</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {Array.from(new Set([...ACCOUNTS, ...customAccounts])).map((acc) => (
                 <button key={acc} className={`chip ${txAccount === acc ? 'selected' : ''}`} onClick={() => setTxAccount(acc)}>
                   {acc}
                 </button>
               ))}
+              <button
+                className="chip"
+                style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
+                onClick={() => {
+                  const acc = window.prompt('新增账户名称（例如：现金 / 招商银行）：')?.trim();
+                  if (!acc) return;
+                  const next = Array.from(new Set([...customAccounts, acc]));
+                  setCustomAccounts(next);
+                  localStorage.setItem('lifeledger_custom_accounts', JSON.stringify(next));
+                  setTxAccount(acc);
+                  syncSettingsSnapshot();
+                  showToast(`已新增账户「${acc}」`);
+                }}
+              >
+                + 新增账户
+              </button>
             </div>
             <input
               className="input"

@@ -73,6 +73,15 @@ interface NativeAlarmPluginInterface {
   openExternalUrl?(opts: { url: string }): Promise<void>;
   checkRemoteVersion?(opts: { url: string }): Promise<{ ok: boolean; status: number; body?: string; message?: string }>;
   downloadAndInstallApk?(opts: { url: string }): Promise<{ ok: boolean; fallbackBrowser?: boolean; message: string }>;
+  getLlmConfig?(): Promise<{ endpoint: string; model: string; apiKey: string }>;
+  saveLlmConfig?(opts: { endpoint: string; model: string; apiKey: string }): Promise<{ ok: boolean; message?: string }>;
+  callLlmAgent?(opts: {
+    systemPrompt: string;
+    userPrompt: string;
+    endpoint?: string;
+    model?: string;
+    apiKey?: string;
+  }): Promise<{ ok: boolean; content?: string; message?: string }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -332,6 +341,59 @@ export async function downloadAndInstallApk(
   }
   window.open(url, '_blank');
   return { ok: true, message: '已打开新版安装包下载' };
+}
+
+export type LlmConfig = {
+  endpoint: string;
+  model: string;
+  apiKey: string;
+};
+
+export async function getLlmConfig(): Promise<LlmConfig> {
+  const fallback: LlmConfig = {
+    endpoint: 'https://api.deepseek.com/chat/completions',
+    model: 'deepseek-chat',
+    apiKey: '',
+  };
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.getLlmConfig) return fallback;
+  try {
+    const res = await NativeAlarm.getLlmConfig();
+    return {
+      endpoint: res?.endpoint || fallback.endpoint,
+      model: res?.model || fallback.model,
+      apiKey: res?.apiKey || '',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function saveLlmConfig(opts: LlmConfig): Promise<{ ok: boolean; message?: string }> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.saveLlmConfig) {
+    return { ok: false, message: '仅安卓客户端支持原生保存 AI 配置' };
+  }
+  try {
+    return await NativeAlarm.saveLlmConfig(opts);
+  } catch {
+    return { ok: false, message: '保存 AI 配置失败' };
+  }
+}
+
+export async function callLlmAgent(opts: {
+  systemPrompt: string;
+  userPrompt: string;
+  endpoint?: string;
+  model?: string;
+  apiKey?: string;
+}): Promise<{ ok: boolean; content?: string; message?: string }> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.callLlmAgent) {
+    return { ok: false, message: '当前环境未启用原生 AI 通道' };
+  }
+  try {
+    return await NativeAlarm.callLlmAgent(opts);
+  } catch {
+    return { ok: false, message: '调用 AI 接口失败' };
+  }
 }
 
 /** 获取已写入系统的原生闹钟数量与下一响铃信息（用于展示退出 App 守护状态）。 */

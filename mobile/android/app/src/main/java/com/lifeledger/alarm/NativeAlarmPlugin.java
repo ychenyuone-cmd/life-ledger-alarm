@@ -54,6 +54,145 @@ public class NativeAlarmPlugin extends Plugin {
     private static final String KEY_WEBDAV_AUTO = "webdav_auto";
     private static final String KEY_WEBDAV_LAST_SYNC = "webdav_last_sync";
     private static final String DEFAULT_WEBDAV_URL = "https://dav.jianguoyun.com/dav/";
+    private static final String KEY_LLM_ENDPOINT = "llm_endpoint";
+    private static final String KEY_LLM_MODEL = "llm_model";
+    private static final String KEY_LLM_KEY = "llm_api_key";
+    private static final String DEFAULT_LLM_ENDPOINT = "https://api.deepseek.com/chat/completions";
+    private static final String DEFAULT_LLM_MODEL = "deepseek-chat";
+
+    @PluginMethod
+    public void getLlmConfig(PluginCall call) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+            JSObject ret = new JSObject();
+            ret.put("endpoint", sp.getString(KEY_LLM_ENDPOINT, DEFAULT_LLM_ENDPOINT));
+            ret.put("model", sp.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL));
+            ret.put("apiKey", sp.getString(KEY_LLM_KEY, ""));
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("endpoint", DEFAULT_LLM_ENDPOINT);
+            ret.put("model", DEFAULT_LLM_MODEL);
+            ret.put("apiKey", "");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void saveLlmConfig(PluginCall call) {
+        try {
+            String endpoint = call.getString("endpoint", DEFAULT_LLM_ENDPOINT);
+            String model = call.getString("model", DEFAULT_LLM_MODEL);
+            String apiKey = call.getString("apiKey", "");
+            if (endpoint == null || endpoint.trim().isEmpty()) endpoint = DEFAULT_LLM_ENDPOINT;
+            if (model == null || model.trim().isEmpty()) model = DEFAULT_LLM_MODEL;
+
+            SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+            sp.edit()
+                    .putString(KEY_LLM_ENDPOINT, endpoint.trim())
+                    .putString(KEY_LLM_MODEL, model.trim())
+                    .putString(KEY_LLM_KEY, apiKey != null ? apiKey.trim() : "")
+                    .apply();
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("message", t.getMessage());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void callLlmAgent(PluginCall call) {
+        bgExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            java.net.HttpURLConnection conn = null;
+            try {
+                SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+                String endpoint = call.getString("endpoint", sp.getString(KEY_LLM_ENDPOINT, DEFAULT_LLM_ENDPOINT));
+                String model = call.getString("model", sp.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL));
+                String apiKey = call.getString("apiKey", sp.getString(KEY_LLM_KEY, ""));
+                String systemPrompt = call.getString("systemPrompt", "你是小满生活智能助手。");
+                String userPrompt = call.getString("userPrompt", "");
+
+                if (apiKey == null || apiKey.trim().isEmpty()) {
+                    ret.put("ok", false);
+                    ret.put("message", "未配置 DeepSeek API Key");
+                    call.resolve(ret);
+                    return;
+                }
+                if (endpoint == null || endpoint.trim().isEmpty()) endpoint = DEFAULT_LLM_ENDPOINT;
+                if (model == null || model.trim().isEmpty()) model = DEFAULT_LLM_MODEL;
+
+                org.json.JSONObject bodyObj = new org.json.JSONObject();
+                bodyObj.put("model", model.trim());
+                bodyObj.put("temperature", 0.2);
+                org.json.JSONArray msgs = new org.json.JSONArray();
+                org.json.JSONObject sysMsg = new org.json.JSONObject();
+                sysMsg.put("role", "system");
+                sysMsg.put("content", systemPrompt);
+                org.json.JSONObject usrMsg = new org.json.JSONObject();
+                usrMsg.put("role", "user");
+                usrMsg.put("content", userPrompt);
+                msgs.put(sysMsg);
+                msgs.put(usrMsg);
+                bodyObj.put("messages", msgs);
+
+                java.net.URL url = new java.net.URL(endpoint.trim());
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+
+                byte[] payload = bodyObj.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
+                }
+
+                int code = conn.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                if (is != null) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        baos.write(buf, 0, n);
+                    }
+                    is.close();
+                }
+                String respStr = new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+
+                if (code < 200 || code >= 300) {
+                    ret.put("ok", false);
+                    ret.put("message", "AI 接口返回错误 HTTP " + code + (code == 401 ? "（API Key 无效）" : ""));
+                    call.resolve(ret);
+                    return;
+                }
+
+                org.json.JSONObject respJson = new org.json.JSONObject(respStr);
+                String content = respJson.getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .getString("content");
+                ret.put("ok", true);
+                ret.put("content", content);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("message", "AI 请求异常：" + (t.getMessage() != null ? t.getMessage() : "超时"));
+                call.resolve(ret);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
 
     @PluginMethod
     public void getWebDavConfig(PluginCall call) {
