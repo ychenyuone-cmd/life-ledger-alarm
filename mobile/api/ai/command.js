@@ -1,13 +1,4 @@
-interface Req {
-  method?: string;
-  body?: { text?: string };
-}
-
-interface Res {
-  status: (code: number) => { json: (body: unknown) => void };
-}
-
-function parseTxText(text: string) {
+function parseTxText(text) {
   const m = text.match(/(\d+(?:\.\d{1,2})?)/);
   if (!m) return null;
   const amount = Number(m[1]);
@@ -42,7 +33,7 @@ function parseTxText(text: string) {
             : '其他';
 
   return {
-    tx_type: isIncome ? ('income' as const) : ('expense' as const),
+    tx_type: isIncome ? 'income' : 'expense',
     amount: Number(amount.toFixed(2)),
     category,
     account,
@@ -50,7 +41,7 @@ function parseTxText(text: string) {
   };
 }
 
-export default function handler(req: Req, res: Res) {
+export default function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ detail: 'Method not allowed' });
   }
@@ -59,11 +50,10 @@ export default function handler(req: Req, res: Res) {
     return res.status(400).json({ detail: '请输入指令内容' });
   }
 
-  // 1. 安排一天日常（午晚高峰跑单 + 网络特产一件代销 + 科学饮食）
   if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
     const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const fmt = (h: number, m: number) => {
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (h, m) => {
       const t = new Date(now.getTime() + 8 * 3600 * 1000);
       t.setUTCHours(h, m, 0, 0);
       if (t.getTime() <= now.getTime() + 8 * 3600 * 1000) t.setUTCDate(t.getUTCDate() + 1);
@@ -86,7 +76,6 @@ export default function handler(req: Req, res: Res) {
     });
   }
 
-  // 2. 单条日程
   if (/(提醒|闹铃|闹钟|买菜|吃饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
     const task_type = text.includes('买菜')
       ? 'grocery'
@@ -100,7 +89,7 @@ export default function handler(req: Req, res: Res) {
     if (m) {
       d.setUTCHours(Math.min(23, Number(m[1])), m[2] ? Math.min(59, Number(m[2])) : 0, 0, 0);
     }
-    const pad = (n: number) => String(n).padStart(2, '0');
+    const pad = (n) => String(n).padStart(2, '0');
     const remind_at = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:00`;
     return res.status(200).json({
       action: 'create_alarm',
@@ -109,7 +98,6 @@ export default function handler(req: Req, res: Res) {
     });
   }
 
-  // 3. 智能记账
   const parsed = parseTxText(text);
   if (!parsed) {
     return res.status(400).json({ detail: '未识别到金额或日程关键词，例如：跑单赚了180 / 安排今天日常' });

@@ -1,22 +1,6 @@
-interface Req {
-  method?: string;
-  body?: {
-    overdueCount?: number;
-    expiringNames?: string[];
-    proteinRatio?: number;
-    veggieRatio?: number;
-    totalExpense?: number;
-    budgetLimit?: number | null;
-  };
-}
-
-interface Res {
-  status: (code: number) => { json: (body: unknown) => void };
-}
-
-export default function handler(req: Req, res: Res) {
+export default function handler(req, res) {
   const b = req.body || {};
-  const insights: string[] = [];
+  const insights = [];
 
   if ((b.overdueCount || 0) > 0) {
     insights.push(`你有 ${b.overdueCount} 项日程已到点未完成，建议优先点完成或推迟。`);
