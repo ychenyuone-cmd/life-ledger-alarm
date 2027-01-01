@@ -181,7 +181,8 @@ def _parse_quick_tx(text: str) -> dict:
 
     tx_type: Literal["expense", "income"] = (
         "income"
-        if any(k in text for k in ("工资", "收入", "报销", "发钱", "赚了", "收款", "奖金"))
+        if any(k in text for k in ("工资", "收入", "报销", "发钱", "赚了", "收款", "奖金", "跑单", "代销", "代发", "利润", "佣金"))
+        and not any(k in text for k in ("加油", "充电", "花了", "支出", "成本", "买"))
         else "expense"
     )
 
@@ -195,12 +196,24 @@ def _parse_quick_tx(text: str) -> dict:
 
     category = "其他"
     if tx_type == "income":
-        for k, cat in (("工资", "工资"), ("报销", "报销"), ("奖金", "奖金"), ("理财", "理财")):
+        for k, cat in (
+            ("跑单", "跑单收入"),
+            ("代销", "特产代销"),
+            ("特产", "特产代销"),
+            ("代发", "特产代销"),
+            ("工资", "工资"),
+            ("报销", "报销"),
+            ("奖金", "奖金"),
+            ("理财", "理财"),
+        ):
             if k in text:
                 category = cat
                 break
     else:
         for k, cat in (
+            ("加油", "跑单成本"),
+            ("充电", "跑单成本"),
+            ("保养", "跑单成本"),
             ("买菜", "买菜"),
             ("菜市场", "买菜"),
             ("生鲜", "买菜"),
@@ -898,36 +911,39 @@ def ai_command(payload: QuickTextTx) -> dict:
     text = payload.text.strip()
     now_dt = datetime.now()
 
-    # 1. 识别“安排今天/一天日常/计划”类请求
+    # 1. 识别“安排今天/一天日常/计划”类请求（专属：午晚高峰跑单 + 网络特产一件代销 + 科学饮食）
     if any(k in text for k in ("安排", "规划", "一天", "日常", "计划")) and not re.search(r"花了?\d+", text):
         base_date = now_dt.strftime("%Y-%m-%d")
         plan_items = [
-            ("营养午餐提醒", "优先补充优质蛋白与深色蔬菜", "meal", f"{base_date}T12:00:00"),
-            ("去生鲜超市买菜", "买菜完成后可一键记账并存入冰箱", "grocery", f"{base_date}T17:30:00"),
-            ("健康晚餐提醒", "结合冰箱食材选择自己做或轻食外卖", "meal", f"{base_date}T19:00:00"),
-            ("每日账单复盘与早睡", "核对今日花销与未完成事项", "general", f"{base_date}T22:00:00"),
+            ("特产代销：选品发圈/店铺上新", "上午黄金浏览时段，发1-2款高转化特产图文", "general", f"{base_date}T09:30:00", None, None, None),
+            ("错峰早午饭（营养备战午高峰）", "吃好优质蛋白+主食，避免午高峰低血糖", "meal", f"{base_date}T10:45:00", None, None, None),
+            ("午高峰跑单收工与记账", "11:15-14:00 午高峰冲单结束，点完成记录本时段跑单收入", "bill", f"{base_date}T14:00:00", None, "income", "跑单收入"),
+            ("特产代销：核对订单发厂家一件代发", "趁下午厂家截单前提交订单并记录代销利润", "bill", f"{base_date}T14:40:00", None, "income", "特产代销"),
+            ("晚高峰前顺路买菜", "买菜完成后可一键入库冰箱并记账", "grocery", f"{base_date}T16:40:00", None, None, None),
+            ("晚高峰跑单收工与记账", "17:30-20:30 晚高峰结束，点完成记录晚高峰跑单收入", "bill", f"{base_date}T20:30:00", None, "income", "跑单收入"),
+            ("快手营养晚餐提醒", "结合冰箱食材15分钟做顿热饭，注意补蔬菜", "meal", f"{base_date}T20:50:00", None, None, None),
+            ("全天账单与代销售后复盘", "核对跑单/代销总利润、油电成本与明日备货", "general", f"{base_date}T22:00:00", None, None, None),
         ]
         created_alarms = []
         with get_conn() as conn:
-            for title, desc, ttype, remind_at in plan_items:
-                # 若时间已过则顺延到明天同时间
+            for title, desc, ttype, remind_at, amt, tx_t, cat in plan_items:
                 if remind_at <= now_dt.strftime("%Y-%m-%dT%H:%M:%S"):
                     remind_at = (
                         datetime.strptime(remind_at, "%Y-%m-%dT%H:%M:%S") + timedelta(days=1)
                     ).strftime("%Y-%m-%dT%H:%M:%S")
                 cur = conn.execute(
                     """
-                    INSERT INTO alarms (title, description, task_type, remind_at, snooze_minutes, repeat_rule)
-                    VALUES (?, ?, ?, ?, 10, 'none')
+                    INSERT INTO alarms (title, description, task_type, remind_at, snooze_minutes, repeat_rule, amount, tx_type, category)
+                    VALUES (?, ?, ?, ?, 10, 'none', ?, ?, ?)
                     """,
-                    (title, desc, ttype, remind_at),
+                    (title, desc, ttype, remind_at, amt, tx_t, cat),
                 )
                 created_alarms.append(
                     dict(conn.execute("SELECT * FROM alarms WHERE id = ?", (cur.lastrowid,)).fetchone())
                 )
         return {
             "action": "plan_day",
-            "message": f"已为你规划好 {len(created_alarms)} 项生活日常（含吃饭营养与买菜联动）",
+            "message": f"已为你排好专属日常（{len(created_alarms)} 项：午晚高峰跑单 + 特产一件代销 + 饮食）",
             "alarms": created_alarms,
         }
 

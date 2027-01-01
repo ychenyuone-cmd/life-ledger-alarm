@@ -160,15 +160,25 @@ class TestLifeLedgerAlarm(unittest.TestCase):
         self.assertEqual(ingest_data["transaction"]["linked_alarm_id"], g2_id)
         self.assertEqual(ingest_data["matched_alarm"]["status"], "done")
 
-        # 12. 验证统一自然语言指令接口（安排一天日常 + 单条日程）
+        # 12. 验证统一自然语言指令接口（安排一天日常 + 单条日程 + 跑单/特产代销收入）
         res_cmd1 = self.client.post("/api/ai/command", json={"text": "可以安排我今天一天的日常吗？"})
         self.assertEqual(res_cmd1.status_code, 200)
         self.assertEqual(res_cmd1.json()["action"], "plan_day")
-        self.assertEqual(len(res_cmd1.json()["alarms"]), 4)
+        self.assertEqual(len(res_cmd1.json()["alarms"]), 8)
 
         res_cmd2 = self.client.post("/api/ai/command", json={"text": "晚上8点提醒我喝牛奶"})
         self.assertEqual(res_cmd2.status_code, 200)
         self.assertEqual(res_cmd2.json()["action"], "create_alarm")
+
+        res_cmd3 = self.client.post("/api/ai/command", json={"text": "午高峰跑单赚了180"})
+        self.assertEqual(res_cmd3.status_code, 200)
+        self.assertEqual(res_cmd3.json()["transaction"]["tx_type"], "income")
+        self.assertEqual(res_cmd3.json()["transaction"]["category"], "跑单收入")
+
+        res_cmd4 = self.client.post("/api/ai/command", json={"text": "特产代销利润65"})
+        self.assertEqual(res_cmd4.status_code, 200)
+        self.assertEqual(res_cmd4.json()["transaction"]["tx_type"], "income")
+        self.assertEqual(res_cmd4.json()["transaction"]["category"], "特产代销")
 
 
 if __name__ == "__main__":

@@ -47,10 +47,12 @@ import {
 } from './notifications';
 
 const COMMON_GROCERIES = ['番茄', '鸡蛋', '牛肉', '西兰花', '鸡胸肉', '油麦菜', '鲈鱼', '豆腐', '南瓜'];
-const EXPENSE_CATEGORIES = ['买菜', '餐饮', '交通', '购物', '住房', '娱乐', '还款'];
-const INCOME_CATEGORIES = ['工资', '奖金', '报销', '理财', '其他'];
+const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购物', '住房', '还款'];
+const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
+const APP_VERSION = 'v0.3.2';
+const REPO_ACTIONS_URL = 'https://github.com/ychenyuone-cmd/life-ledger-alarm/actions';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -426,7 +428,7 @@ export default function App() {
       {/* 统一智能指令 / 快记条 */}
       <div className="quick-bar">
         <input
-          placeholder="说一句话：如“安排今天日常”或“午饭花了28”"
+          placeholder="如“安排今天日常”/“跑单赚了180”/“特产代销65”"
           value={quickText}
           onChange={(e) => setQuickText(e.target.value)}
           onKeyDown={(e) => {
@@ -912,8 +914,30 @@ export default function App() {
       {tab === 'settings' && (
         <div>
           <div className="section-header">
-            <span className="section-title">运行模式与服务端同步</span>
+            <span className="section-title">版本更新与运行模式</span>
+            <span className="status-pill">{APP_VERSION}</span>
           </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div className="row-between">
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>应用版本 {APP_VERSION}</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                  含午晚高峰跑单 + 特产代销模板
+                </div>
+              </div>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  showToast('正在打开云端构建页，下载最新绿色构建包即可');
+                  window.open(REPO_ACTIONS_URL, '_blank');
+                }}
+              >
+                检查更新
+              </button>
+            </div>
+          </div>
+
           <div className="timeline-card" style={{ marginBottom: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>选择运行模式</div>
             <div className="chip-group" style={{ marginTop: 0 }}>

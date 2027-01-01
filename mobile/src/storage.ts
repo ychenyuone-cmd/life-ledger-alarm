@@ -231,8 +231,11 @@ export const store = {
   async quickTransaction(text: string): Promise<Transaction> {
     if (getRunMode() === 'online') return api.quickTransaction(text);
     const match = text.match(/(\d+(?:\.\d{1,2})?)/);
-    if (!match) throw new Error('未能识别金额，例如：午饭花了28');
+    if (!match) throw new Error('未能识别金额，例如：跑单赚了180');
     const amount = Number(match[1]);
+    const isIncome =
+      /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金)/.test(text) &&
+      !/(加油|充电|花了|支出|成本|买)/.test(text);
     const account = text.includes('支付宝')
       ? '支付宝'
       : text.includes('信用卡')
@@ -240,14 +243,28 @@ export const store = {
         : text.includes('银行卡')
           ? '银行卡'
           : '微信';
-    const category = text.includes('买菜')
-      ? '买菜'
-      : text.includes('饭') || text.includes('外卖') || text.includes('吃')
-        ? '餐饮'
-        : text.includes('车')
-          ? '交通'
-          : '其他';
-    return this.createTransaction({ tx_type: 'expense', amount, category, account, note: text });
+    const category = isIncome
+      ? text.includes('跑单')
+        ? '跑单收入'
+        : /(代销|特产|代发)/.test(text)
+          ? '特产代销'
+          : '其他收入'
+      : /(加油|充电|保养)/.test(text)
+        ? '跑单成本'
+        : text.includes('买菜')
+          ? '买菜'
+          : /(饭|外卖|吃)/.test(text)
+            ? '餐饮'
+            : text.includes('车')
+              ? '交通'
+              : '其他';
+    return this.createTransaction({
+      tx_type: isIncome ? 'income' : 'expense',
+      amount,
+      category,
+      account,
+      note: text,
+    });
   },
 
   async autoIngestTransaction(data: {
@@ -512,20 +529,30 @@ export const store = {
     const text = rawText.trim();
     if (getRunMode() === 'online') return api.aiCommand(text);
 
-    // 本地离线模式同样支持：全天日程规划 / 单条日程 / 智能记账
+    // 本地离线模式同样支持：午晚高峰跑单 + 特产一件代销 + 科学饮食全天规划
     if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
-      const d = new Date();
-      const dateStr = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-      const items: Array<[string, string, TaskType, string]> = [
-        ['营养午餐提醒', '优先补充优质蛋白与深色蔬菜', 'meal', `${dateStr}T12:00:00`],
-        ['去生鲜超市买菜', '买菜完成后可一键记账并存入冰箱', 'grocery', `${dateStr}T17:30:00`],
-        ['健康晚餐提醒', '结合冰箱食材选择自己做或轻食外卖', 'meal', `${dateStr}T19:00:00`],
-        ['每日账单复盘与早睡', '核对今日花销与未完成事项', 'general', `${dateStr}T22:00:00`],
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const fmtDay = (base: Date, h: number, m: number) => {
+        const target = new Date(base);
+        target.setHours(h, m, 0, 0);
+        if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
+        return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(h)}:${pad(m)}:00`;
+      };
+      const items: Array<[string, string, TaskType, string, 'income' | undefined, string | undefined]> = [
+        ['特产代销：选品发圈/店铺上新', '上午黄金浏览时段，发1-2款高转化特产图文', 'general', fmtDay(now, 9, 30), undefined, undefined],
+        ['错峰早午饭（营养备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal', fmtDay(now, 10, 45), undefined, undefined],
+        ['午高峰跑单收工与记账', '11:15-14:00 午高峰冲单结束，记得记录本时段跑单收入', 'bill', fmtDay(now, 14, 0), 'income', '跑单收入'],
+        ['特产代销：核对订单发厂家一件代发', '趁下午厂家截单前提交订单并记录代销利润', 'bill', fmtDay(now, 14, 40), 'income', '特产代销'],
+        ['晚高峰前顺路买菜', '买菜完成后可一键入库冰箱并记账', 'grocery', fmtDay(now, 16, 40), undefined, undefined],
+        ['晚高峰跑单收工与记账', '17:30-20:30 晚高峰结束，记得记录晚高峰跑单收入', 'bill', fmtDay(now, 20, 30), 'income', '跑单收入'],
+        ['快手营养晚餐提醒', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', fmtDay(now, 20, 50), undefined, undefined],
+        ['全天账单与代销售后复盘', '核对跑单/代销总利润、油电成本与明日备货', 'general', fmtDay(now, 22, 0), undefined, undefined],
       ];
-      for (const [title, description, task_type, remind_at] of items) {
-        await this.createAlarm({ title, description, task_type, remind_at });
+      for (const [title, description, task_type, remind_at, tx_type, category] of items) {
+        await this.createAlarm({ title, description, task_type, remind_at, tx_type, category });
       }
-      return { action: 'plan_day', message: '已为你规划好 4 项今日生活日常！' };
+      return { action: 'plan_day', message: '已为你排好 8 项专属日常（午晚高峰跑单+特产代销+饮食）！' };
     }
 
     if (/(提醒|闹铃|闹钟|买菜|吃饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
