@@ -46,6 +46,38 @@ public class NativeAlarmPlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    private static final String VAULT_PREFS = "LifeLedgerNativeVault";
+    private static final String KEY_VAULT_JSON = "vault_backup_json";
+
+    @PluginMethod
+    public void saveNativeVault(PluginCall call) {
+        try {
+            String json = call.getString("json", "");
+            if (json != null && !json.isEmpty()) {
+                SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+                sp.edit().putString(KEY_VAULT_JSON, json).apply();
+            }
+            call.resolve();
+        } catch (Throwable t) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void loadNativeVault(PluginCall call) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+            String json = sp.getString(KEY_VAULT_JSON, "");
+            JSObject ret = new JSObject();
+            ret.put("json", json != null ? json : "");
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("json", "");
+            call.resolve(ret);
+        }
+    }
+
     @PluginMethod
     public void stopActiveAlarm(PluginCall call) {
         try {

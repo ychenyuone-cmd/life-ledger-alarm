@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { loadNativeVaultBackup, saveNativeVaultBackup } from './notifications';
 import {
   api,
   getApiBase,
@@ -112,7 +113,9 @@ function loadLocal(): LocalStoreState {
 
 function saveLocal(state: LocalStoreState): void {
   try {
-    localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(state));
+    const json = JSON.stringify(state);
+    localStorage.setItem(LOCAL_DB_KEY, json);
+    saveNativeVaultBackup(json);
   } catch {
     // 忽略浏览器存储配额异常，防止白屏
   }
@@ -166,6 +169,27 @@ export function setRunMode(mode: AppRunMode): void {
 
 export function exportLocalBackup(): string {
   return JSON.stringify(loadLocal(), null, 2);
+}
+
+export async function restoreFromNativeVaultIfEmpty(): Promise<boolean> {
+  try {
+    const current = loadLocal();
+    const isEmpty =
+      current.alarms.length === 0 &&
+      current.transactions.length === 0 &&
+      current.pantry.length === 0;
+    if (!isEmpty) {
+      // 当前已有数据，顺便同步一份到原生保险库
+      saveNativeVaultBackup(JSON.stringify(current));
+      return false;
+    }
+    const vaultJson = await loadNativeVaultBackup();
+    if (!vaultJson) return false;
+    const res = importLocalBackup(vaultJson);
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export function importLocalBackup(rawJson: string): { ok: boolean; message: string } {

@@ -50,6 +50,8 @@ interface NativeAlarmPluginInterface {
   getScheduledAlarmsInfo?(): Promise<ScheduledAlarmGuardInfo>;
   consumePendingAlarmAction?(): Promise<PendingAlarmAction>;
   stopActiveAlarm?(): Promise<void>;
+  saveNativeVault?(opts: { json: string }): Promise<void>;
+  loadNativeVault?(): Promise<{ json: string }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -183,6 +185,27 @@ export async function consumePendingAlarmAction(): Promise<PendingAlarmAction | 
     // 兼容旧壳
   }
   return null;
+}
+
+/** 将完整业务数据双写到 Android 原生 SharedPreferences（防 WebView 清缓存或切域名丢数据）。 */
+export function saveNativeVaultBackup(json: string): void {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.saveNativeVault) return;
+  try {
+    void NativeAlarm.saveNativeVault({ json });
+  } catch {
+    // 兼容旧壳
+  }
+}
+
+/** 从 Android 原生 SharedPreferences 保险库读取备份数据。 */
+export async function loadNativeVaultBackup(): Promise<string> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.loadNativeVault) return '';
+  try {
+    const res = await NativeAlarm.loadNativeVault();
+    return res?.json || '';
+  } catch {
+    return '';
+  }
 }
 
 /** 获取已写入系统的原生闹钟数量与下一响铃信息（用于展示退出 App 守护状态）。 */

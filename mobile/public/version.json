@@ -1,6 +1,5 @@
 {
-  "webVersion": "v2.1.1",
-  "apkVersion": "2.1.1",
-  "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 2.1.1：全面扩展闹铃延迟选项至30分钟、1小时、2小时及自定义时长，锁屏响铃页同步支持一键长延迟"
+  "webVersion": "v2.1.2",
+  "apkVersion": "2.1.2",
+  "releaseNotes": "v2.1.2 底座数据永不丢失保险：每次保存双写原生 SharedPreferences 保险箱（LifeLedgerNativeVault），WebView 清缓存或换域启动自动无感恢复，配合固定签名升级覆盖不丢失。"
 }
