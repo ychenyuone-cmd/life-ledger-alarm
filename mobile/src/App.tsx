@@ -47,12 +47,15 @@ import {
   getAlarmPermissionStatus,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
+  getWebDavConfig,
   listAvailableRingtones,
   pickAlarmRingtone,
   previewRingtoneItem,
   requestAlarmPermissions,
   requestOrOpenAlarmPermission,
+  runWebDavSync,
   saveSelectedRingtone,
+  saveWebDavConfig,
   scheduleTestAlarm5Sec,
   setAlarmVibrate,
   setupNativeNotifications,
@@ -71,7 +74,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.2';
+const APP_VERSION = 'v2.1.3';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -218,6 +221,12 @@ export default function App() {
 
   const [newPantryName, setNewPantryName] = useState('');
   const [serverInput, setServerInput] = useState(getApiBase());
+  const [webDavUrl, setWebDavUrl] = useState('https://dav.jianguoyun.com/dav/');
+  const [webDavUser, setWebDavUser] = useState('');
+  const [webDavPass, setWebDavPass] = useState('');
+  const [webDavAuto, setWebDavAuto] = useState(true);
+  const [webDavLastSync, setWebDavLastSync] = useState('');
+  const [webDavBusy, setWebDavBusy] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const [currentMonth, setCurrentMonth] = useState<string>(() => {
@@ -232,16 +241,22 @@ export default function App() {
   };
 
   const refreshPermissions = useCallback(async () => {
-    const [st, rt, guard] = await Promise.all([
+    const [st, rt, guard, dav] = await Promise.all([
       getAlarmPermissionStatus(),
       getRingtoneSettings(),
       getScheduledAlarmsInfo(),
+      getWebDavConfig(),
     ]);
     setPermStatus(st);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
     setRingtoneUri(rt.uri || '');
     setRingtoneVibrate(rt.vibrate);
     setGuardInfo(guard);
+    setWebDavUrl(dav.url || 'https://dav.jianguoyun.com/dav/');
+    setWebDavUser(dav.username || '');
+    setWebDavPass(dav.password || '');
+    setWebDavAuto(dav.autoSync);
+    setWebDavLastSync(dav.lastSyncAt || '');
 
     const pendingAction = await consumePendingAlarmAction();
     if (pendingAction) {
@@ -2831,6 +2846,176 @@ export default function App() {
               >
                 下载安卓安装包
               </button>
+            </div>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div className="row-between" style={{ marginBottom: 4 }}>
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>云端账号同步（坚果云 / WebDAV）</div>
+              <span
+                className={`pill ${webDavUser && webDavPass ? 'pill-green' : 'pill-muted'}`}
+                style={{ fontSize: 11 }}
+              >
+                {webDavUser && webDavPass ? '已绑定云账号' : '未绑定'}
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>
+              免费个人版即可使用，国内直连无需代理。绑定后修改数据自动静默备份到你的私人网盘，换手机或卸载重装随时一键恢复。
+              {webDavLastSync ? `（上次同步：${webDavLastSync}）` : ''}
+            </div>
+
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 11.5 }}>WebDAV 服务器地址（坚果云默认即可）</label>
+              <input
+                value={webDavUrl}
+                onChange={(e) => setWebDavUrl(e.target.value)}
+                placeholder="https://dav.jianguoyun.com/dav/"
+              />
+            </div>
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 11.5 }}>坚果云账号（邮箱）</label>
+              <input
+                value={webDavUser}
+                onChange={(e) => setWebDavUser(e.target.value)}
+                placeholder="例如：yourname@qq.com"
+              />
+            </div>
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 11.5 }}>第三方应用密码（非登录密码）</label>
+              <input
+                type="password"
+                value={webDavPass}
+                onChange={(e) => setWebDavPass(e.target.value)}
+                placeholder="在坚果云网页版「安全选项 -> 第三方应用管理」生成"
+              />
+            </div>
+
+            <label
+              className="row-between"
+              style={{
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'var(--surface-soft)',
+                marginBottom: 10,
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <span>修改日程/账本后自动静默同步</span>
+              <input
+                type="checkbox"
+                checked={webDavAuto}
+                onChange={async (e) => {
+                  const next = e.target.checked;
+                  setWebDavAuto(next);
+                  await saveWebDavConfig({
+                    url: webDavUrl,
+                    username: webDavUser,
+                    password: webDavPass,
+                    autoSync: next,
+                  });
+                  showToast(next ? '已开启自动云同步' : '已暂停自动云同步');
+                }}
+              />
+            </label>
+
+            <div className="btn-row" style={{ marginTop: 0 }}>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                disabled={webDavBusy}
+                onClick={async () => {
+                  setWebDavBusy(true);
+                  const res = await runWebDavSync({
+                    mode: 'test',
+                    url: webDavUrl,
+                    username: webDavUser,
+                    password: webDavPass,
+                  });
+                  if (res.ok) {
+                    await saveWebDavConfig({
+                      url: webDavUrl,
+                      username: webDavUser,
+                      password: webDavPass,
+                      autoSync: webDavAuto,
+                    });
+                  }
+                  setWebDavBusy(false);
+                  showToast(res.message);
+                }}
+              >
+                {webDavBusy ? '连接中…' : '绑定并测试'}
+              </button>
+              <button
+                className="btn btn-green"
+                style={{ flex: 1 }}
+                disabled={webDavBusy}
+                onClick={async () => {
+                  setWebDavBusy(true);
+                  const json = exportLocalBackup();
+                  const res = await runWebDavSync({
+                    mode: 'upload',
+                    url: webDavUrl,
+                    username: webDavUser,
+                    password: webDavPass,
+                    json,
+                  });
+                  if (res.ok && res.lastSyncAt) setWebDavLastSync(res.lastSyncAt);
+                  setWebDavBusy(false);
+                  showToast(res.message);
+                }}
+              >
+                立即备份到云端
+              </button>
+            </div>
+
+            <div className="btn-row" style={{ marginTop: 8 }}>
+              <button
+                className="btn btn-soft"
+                style={{ flex: 1, fontSize: 12 }}
+                disabled={webDavBusy}
+                onClick={async () => {
+                  setWebDavBusy(true);
+                  const res = await runWebDavSync({
+                    mode: 'download',
+                    url: webDavUrl,
+                    username: webDavUser,
+                    password: webDavPass,
+                  });
+                  if (res.ok && res.json) {
+                    const imported = importLocalBackup(res.json);
+                    if (res.lastSyncAt) setWebDavLastSync(res.lastSyncAt);
+                    showToast(imported.message);
+                    if (imported.ok) void refreshAll();
+                  } else {
+                    showToast(res.message);
+                  }
+                  setWebDavBusy(false);
+                }}
+              >
+                从云端恢复数据
+              </button>
+              {webDavUser && (
+                <button
+                  className="btn btn-soft"
+                  style={{ fontSize: 12, color: 'var(--danger)' }}
+                  disabled={webDavBusy}
+                  onClick={async () => {
+                    await saveWebDavConfig({
+                      url: 'https://dav.jianguoyun.com/dav/',
+                      username: '',
+                      password: '',
+                      autoSync: true,
+                    });
+                    setWebDavUser('');
+                    setWebDavPass('');
+                    setWebDavLastSync('');
+                    showToast('已解绑云同步账号（本地数据保留）');
+                  }}
+                >
+                  解绑
+                </button>
+              )}
             </div>
           </div>
 

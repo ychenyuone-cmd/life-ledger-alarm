@@ -48,6 +48,242 @@ public class NativeAlarmPlugin extends Plugin {
 
     private static final String VAULT_PREFS = "LifeLedgerNativeVault";
     private static final String KEY_VAULT_JSON = "vault_backup_json";
+    private static final String KEY_WEBDAV_URL = "webdav_url";
+    private static final String KEY_WEBDAV_USER = "webdav_user";
+    private static final String KEY_WEBDAV_PASS = "webdav_pass";
+    private static final String KEY_WEBDAV_AUTO = "webdav_auto";
+    private static final String KEY_WEBDAV_LAST_SYNC = "webdav_last_sync";
+    private static final String DEFAULT_WEBDAV_URL = "https://dav.jianguoyun.com/dav/";
+
+    @PluginMethod
+    public void getWebDavConfig(PluginCall call) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+            JSObject ret = new JSObject();
+            ret.put("url", sp.getString(KEY_WEBDAV_URL, DEFAULT_WEBDAV_URL));
+            ret.put("username", sp.getString(KEY_WEBDAV_USER, ""));
+            ret.put("password", sp.getString(KEY_WEBDAV_PASS, ""));
+            ret.put("autoSync", sp.getBoolean(KEY_WEBDAV_AUTO, true));
+            ret.put("lastSyncAt", sp.getString(KEY_WEBDAV_LAST_SYNC, ""));
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("url", DEFAULT_WEBDAV_URL);
+            ret.put("username", "");
+            ret.put("password", "");
+            ret.put("autoSync", true);
+            ret.put("lastSyncAt", "");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void saveWebDavConfig(PluginCall call) {
+        try {
+            String url = call.getString("url", DEFAULT_WEBDAV_URL);
+            if (url == null || url.trim().isEmpty()) url = DEFAULT_WEBDAV_URL;
+            String username = call.getString("username", "");
+            String password = call.getString("password", "");
+            boolean autoSync = Boolean.TRUE.equals(call.getBoolean("autoSync", true));
+
+            SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+            sp.edit()
+                    .putString(KEY_WEBDAV_URL, url.trim())
+                    .putString(KEY_WEBDAV_USER, username != null ? username.trim() : "")
+                    .putString(KEY_WEBDAV_PASS, password != null ? password.trim() : "")
+                    .putBoolean(KEY_WEBDAV_AUTO, autoSync)
+                    .apply();
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("message", t.getMessage());
+            call.resolve(ret);
+        }
+    }
+
+    private String normalizeWebDavBase(String rawUrl) {
+        String base = (rawUrl == null || rawUrl.trim().isEmpty()) ? DEFAULT_WEBDAV_URL : rawUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base;
+    }
+
+    private String basicAuthHeader(String user, String pass) throws Exception {
+        String token = user + ":" + pass;
+        String encoded = android.util.Base64.encodeToString(
+                token.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                android.util.Base64.NO_WRAP
+        );
+        return "Basic " + encoded;
+    }
+
+    private int executeMkcol(String dirUrl, String authHeader) throws Exception {
+        java.net.URL url = new java.net.URL(dirUrl);
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("MKCOL");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(12000);
+        conn.setRequestProperty("Authorization", authHeader);
+        conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.3");
+        int code = conn.getResponseCode();
+        conn.disconnect();
+        return code;
+    }
+
+    @PluginMethod
+    public void webDavSync(PluginCall call) {
+        bgExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                SharedPreferences sp = getContext().getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+                String mode = call.getString("mode", "test");
+                String rawUrl = call.getString("url", sp.getString(KEY_WEBDAV_URL, DEFAULT_WEBDAV_URL));
+                String user = call.getString("username", sp.getString(KEY_WEBDAV_USER, ""));
+                String pass = call.getString("password", sp.getString(KEY_WEBDAV_PASS, ""));
+                if (user == null) user = "";
+                if (pass == null) pass = "";
+                user = user.trim();
+                pass = pass.trim();
+
+                if (user.isEmpty() || pass.isEmpty()) {
+                    ret.put("ok", false);
+                    ret.put("message", "请先填写坚果云账号和应用密码");
+                    call.resolve(ret);
+                    return;
+                }
+
+                String baseUrl = normalizeWebDavBase(rawUrl);
+                String dirUrl = baseUrl + "/XiaoManLife";
+                String fileUrl = dirUrl + "/xiaoman-backup.json";
+                String auth = basicAuthHeader(user, pass);
+
+                int mkCode = executeMkcol(dirUrl, auth);
+                if (mkCode == 401) {
+                    ret.put("ok", false);
+                    ret.put("message", "账号或应用密码错误（请在坚果云网页版安全选项中生成第三方应用密码）");
+                    call.resolve(ret);
+                    return;
+                }
+                if (mkCode != 200 && mkCode != 201 && mkCode != 204 && mkCode != 405 && mkCode != 301 && mkCode != 302) {
+                    ret.put("ok", false);
+                    ret.put("message", "连接 WebDAV 目录失败（HTTP " + mkCode + "）");
+                    call.resolve(ret);
+                    return;
+                }
+
+                if ("test".equals(mode)) {
+                    sp.edit()
+                            .putString(KEY_WEBDAV_URL, baseUrl + "/")
+                            .putString(KEY_WEBDAV_USER, user)
+                            .putString(KEY_WEBDAV_PASS, pass)
+                            .apply();
+                    ret.put("ok", true);
+                    ret.put("message", "连接成功！已绑定云端同步目录 /XiaoManLife");
+                    call.resolve(ret);
+                    return;
+                }
+
+                if ("upload".equals(mode)) {
+                    String json = call.getString("json", sp.getString(KEY_VAULT_JSON, ""));
+                    if (json == null || json.trim().isEmpty()) {
+                        ret.put("ok", false);
+                        ret.put("message", "本地暂无数据可上传");
+                        call.resolve(ret);
+                        return;
+                    }
+                    byte[] payload = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    java.net.URL u = new java.net.URL(fileUrl);
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+                    conn.setRequestMethod("PUT");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(20000);
+                    conn.setRequestProperty("Authorization", auth);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.3");
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(payload);
+                        os.flush();
+                    }
+                    int code = conn.getResponseCode();
+                    conn.disconnect();
+                    if (code >= 200 && code < 300) {
+                        String nowStr = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA)
+                                .format(new java.util.Date());
+                        sp.edit().putString(KEY_WEBDAV_LAST_SYNC, nowStr).apply();
+                        ret.put("ok", true);
+                        ret.put("lastSyncAt", nowStr);
+                        ret.put("message", "已加密上传至坚果云（" + nowStr + "）");
+                    } else if (code == 401) {
+                        ret.put("ok", false);
+                        ret.put("message", "云端认证失败（401），请检查应用密码");
+                    } else {
+                        ret.put("ok", false);
+                        ret.put("message", "上传失败（HTTP " + code + "）");
+                    }
+                    call.resolve(ret);
+                    return;
+                }
+
+                if ("download".equals(mode)) {
+                    java.net.URL u = new java.net.URL(fileUrl);
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(20000);
+                    conn.setRequestProperty("Authorization", auth);
+                    conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.3");
+                    int code = conn.getResponseCode();
+                    if (code == 404) {
+                        conn.disconnect();
+                        ret.put("ok", false);
+                        ret.put("message", "云端暂无备份文件，请先点击“立即备份到云端”");
+                        call.resolve(ret);
+                        return;
+                    }
+                    if (code < 200 || code >= 300) {
+                        conn.disconnect();
+                        ret.put("ok", false);
+                        ret.put("message", "下载失败（HTTP " + code + "）");
+                        call.resolve(ret);
+                        return;
+                    }
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    try (java.io.InputStream is = conn.getInputStream()) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            baos.write(buf, 0, n);
+                        }
+                    }
+                    conn.disconnect();
+                    String body = new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    String nowStr = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA)
+                            .format(new java.util.Date());
+                    sp.edit().putString(KEY_WEBDAV_LAST_SYNC, nowStr).apply();
+                    ret.put("ok", true);
+                    ret.put("json", body);
+                    ret.put("lastSyncAt", nowStr);
+                    ret.put("message", "已拉取云端备份");
+                    call.resolve(ret);
+                    return;
+                }
+
+                ret.put("ok", false);
+                ret.put("message", "未知同步模式");
+                call.resolve(ret);
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("message", "网络或服务器异常：" + (t.getMessage() != null ? t.getMessage() : "连接超时"));
+                call.resolve(ret);
+            }
+        });
+    }
 
     @PluginMethod
     public void saveNativeVault(PluginCall call) {

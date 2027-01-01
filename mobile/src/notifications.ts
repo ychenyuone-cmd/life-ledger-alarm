@@ -35,6 +35,21 @@ export type PendingAlarmAction = {
   minutes: number;
 };
 
+export type WebDavConfig = {
+  url: string;
+  username: string;
+  password: string;
+  autoSync: boolean;
+  lastSyncAt: string;
+};
+
+export type WebDavSyncResult = {
+  ok: boolean;
+  message: string;
+  json?: string;
+  lastSyncAt?: string;
+};
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
@@ -52,6 +67,9 @@ interface NativeAlarmPluginInterface {
   stopActiveAlarm?(): Promise<void>;
   saveNativeVault?(opts: { json: string }): Promise<void>;
   loadNativeVault?(): Promise<{ json: string }>;
+  getWebDavConfig?(): Promise<WebDavConfig>;
+  saveWebDavConfig?(opts: { url: string; username: string; password: string; autoSync: boolean }): Promise<{ ok: boolean; message?: string }>;
+  webDavSync?(opts: { mode: 'test' | 'upload' | 'download'; url?: string; username?: string; password?: string; json?: string }): Promise<WebDavSyncResult>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -205,6 +223,62 @@ export async function loadNativeVaultBackup(): Promise<string> {
     return res?.json || '';
   } catch {
     return '';
+  }
+}
+
+export async function getWebDavConfig(): Promise<WebDavConfig> {
+  const fallback: WebDavConfig = {
+    url: 'https://dav.jianguoyun.com/dav/',
+    username: '',
+    password: '',
+    autoSync: true,
+    lastSyncAt: '',
+  };
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.getWebDavConfig) return fallback;
+  try {
+    const res = await NativeAlarm.getWebDavConfig();
+    return {
+      url: res?.url || fallback.url,
+      username: res?.username || '',
+      password: res?.password || '',
+      autoSync: res?.autoSync ?? true,
+      lastSyncAt: res?.lastSyncAt || '',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function saveWebDavConfig(opts: {
+  url: string;
+  username: string;
+  password: string;
+  autoSync: boolean;
+}): Promise<{ ok: boolean; message?: string }> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.saveWebDavConfig) {
+    return { ok: false, message: '仅安卓客户端支持原生 WebDAV 云同步' };
+  }
+  try {
+    return await NativeAlarm.saveWebDavConfig(opts);
+  } catch {
+    return { ok: false, message: '保存 WebDAV 配置失败' };
+  }
+}
+
+export async function runWebDavSync(opts: {
+  mode: 'test' | 'upload' | 'download';
+  url?: string;
+  username?: string;
+  password?: string;
+  json?: string;
+}): Promise<WebDavSyncResult> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.webDavSync) {
+    return { ok: false, message: '当前环境不支持原生 WebDAV，请安装安卓新版客户端' };
+  }
+  try {
+    return await NativeAlarm.webDavSync(opts);
+  } catch {
+    return { ok: false, message: '云同步调用失败' };
   }
 }
 

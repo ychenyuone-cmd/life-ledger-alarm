@@ -1,5 +1,5 @@
 {
-  "webVersion": "v2.1.2",
-  "apkVersion": "2.1.2",
-  "releaseNotes": "v2.1.2 底座数据永不丢失保险：每次保存双写原生 SharedPreferences 保险箱（LifeLedgerNativeVault），WebView 清缓存或换域启动自动无感恢复，配合固定签名升级覆盖不丢失。"
+  "webVersion": "v2.1.3",
+  "apkVersion": "2.1.3",
+  "releaseNotes": "v2.1.3 新增坚果云 WebDAV 云端账号同步：支持免费个人账号绑定、3秒防抖自动静默云备份、换机/重装一键云端恢复，国内直连无需代理。"
 }

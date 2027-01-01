@@ -1,5 +1,10 @@
 import { Capacitor } from '@capacitor/core';
-import { loadNativeVaultBackup, saveNativeVaultBackup } from './notifications';
+import {
+  getWebDavConfig,
+  loadNativeVaultBackup,
+  runWebDavSync,
+  saveNativeVaultBackup,
+} from './notifications';
 import {
   api,
   getApiBase,
@@ -111,11 +116,32 @@ function loadLocal(): LocalStoreState {
   }
 }
 
+let webDavDebounceTimer: number | null = null;
+let suppressAutoUpload = false;
+
+function scheduleWebDavAutoUpload(json: string): void {
+  if (!Capacitor.isNativePlatform() || suppressAutoUpload) return;
+  if (webDavDebounceTimer !== null) {
+    window.clearTimeout(webDavDebounceTimer);
+  }
+  webDavDebounceTimer = window.setTimeout(async () => {
+    webDavDebounceTimer = null;
+    try {
+      const cfg = await getWebDavConfig();
+      if (!cfg.username || !cfg.password || !cfg.autoSync) return;
+      await runWebDavSync({ mode: 'upload', json });
+    } catch {
+      // 静默失败，不影响本地正常使用
+    }
+  }, 3000);
+}
+
 function saveLocal(state: LocalStoreState): void {
   try {
     const json = JSON.stringify(state);
     localStorage.setItem(LOCAL_DB_KEY, json);
     saveNativeVaultBackup(json);
+    scheduleWebDavAutoUpload(json);
   } catch {
     // 忽略浏览器存储配额异常，防止白屏
   }
@@ -184,10 +210,28 @@ export async function restoreFromNativeVaultIfEmpty(): Promise<boolean> {
       return false;
     }
     const vaultJson = await loadNativeVaultBackup();
-    if (!vaultJson) return false;
-    const res = importLocalBackup(vaultJson);
-    return res.ok;
+    if (vaultJson) {
+      suppressAutoUpload = true;
+      const res = importLocalBackup(vaultJson);
+      suppressAutoUpload = false;
+      if (res.ok) return true;
+    }
+    // 若本地与原生保险库均为空，且已绑定坚果云 WebDAV，自动尝试从云端拉取恢复
+    if (Capacitor.isNativePlatform()) {
+      const cfg = await getWebDavConfig();
+      if (cfg.username && cfg.password) {
+        const cloud = await runWebDavSync({ mode: 'download' });
+        if (cloud.ok && cloud.json) {
+          suppressAutoUpload = true;
+          const res = importLocalBackup(cloud.json);
+          suppressAutoUpload = false;
+          return res.ok;
+        }
+      }
+    }
+    return false;
   } catch {
+    suppressAutoUpload = false;
     return false;
   }
 }
