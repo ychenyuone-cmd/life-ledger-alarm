@@ -39,6 +39,23 @@ public class NativeAlarmPlugin extends Plugin {
     private android.media.MediaPlayer previewPlayer;
 
     @PluginMethod
+    public void stopActiveAlarm(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            Intent stopIntent = new Intent(ctx, AlarmSoundService.class);
+            stopIntent.setAction("STOP_ALARM");
+            ctx.startService(stopIntent);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancelAll();
+            }
+            call.resolve();
+        } catch (Throwable t) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
     public void consumePendingAlarmAction(PluginCall call) {
         try {
             SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

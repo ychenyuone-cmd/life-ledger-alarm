@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.4",
-  "apkVersion": "1.9.2",
+  "webVersion": "v0.9.5",
+  "apkVersion": "1.9.3",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 1.9.2/v0.9.2：打通锁屏原生闹铃界面「接受/延迟/不接受」与 App 内日程顺延、完成起床、子任务转新任务完整闭环"
+  "notes": "升级 1.9.3/v0.9.5：彻底对齐三星时钟架构（独立响铃任务栈，划掉App不中断响铃，点延迟立刻停音并重设闹钟）"
 }

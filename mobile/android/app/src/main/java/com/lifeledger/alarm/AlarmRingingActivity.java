@@ -271,7 +271,7 @@ public class AlarmRingingActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        stopAlarm();
+        // 注意：不要在 onDestroy 中擅自 stopAlarm()，避免系统切换或划掉主 App 时误杀正在响铃的闹钟！
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();

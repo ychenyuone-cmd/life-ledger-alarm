@@ -49,6 +49,7 @@ interface NativeAlarmPluginInterface {
   setAlarmVibrate?(opts: { enabled: boolean }): Promise<{ vibrate: boolean }>;
   getScheduledAlarmsInfo?(): Promise<ScheduledAlarmGuardInfo>;
   consumePendingAlarmAction?(): Promise<PendingAlarmAction>;
+  stopActiveAlarm?(): Promise<void>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -93,11 +94,18 @@ export function startRingtone(): void {
   ringTimer = window.setInterval(playBeep, 1500);
 }
 
-/** 停止当前响铃。 */
+/** 停止当前响铃（同时停止前端 Web Audio 与原生 Android AlarmSoundService 闹铃服务）。 */
 export function stopRingtone(): void {
   if (ringTimer !== null) {
     window.clearInterval(ringTimer);
     ringTimer = null;
+  }
+  if (Capacitor.isNativePlatform() && NativeAlarm.stopActiveAlarm) {
+    try {
+      void NativeAlarm.stopActiveAlarm();
+    } catch {
+      // 忽略旧壳异常
+    }
   }
 }
 

@@ -39,6 +39,8 @@
             android:name=".AlarmRingingActivity"
             android:exported="false"
             android:launchMode="singleInstance"
+            android:taskAffinity="com.lifeledger.alarm.ringing"
+            android:excludeFromRecents="true"
             android:showOnLockScreen="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
@@ -63,6 +65,7 @@
             android:name=".AlarmSoundService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback" />
 
         <service

@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.4';
+const APP_VERSION = 'v0.9.5';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -1102,6 +1102,7 @@ export default function App() {
             const isRunning = nowMs >= sMs && nowMs <= eMs;
             const isLate = nowMs > eMs;
             const diffMin = Math.max(1, Math.round((sMs - nowMs) / 60000));
+            const leftMin = Math.max(1, Math.round((eMs - nowMs) / 60000));
             const countdownLabel =
               diffMin >= 1440
                 ? `${Math.floor(diffMin / 1440)}天后`
@@ -1119,7 +1120,7 @@ export default function App() {
                     }}
                   >
                     {isRunning
-                      ? '🎯 当前重点 · 正在进行中'
+                      ? `🎯 任务进行中 · 还剩 ${leftMin} 分钟`
                       : isLate
                         ? '⏰ 当前重点 · 已到点待处理'
                         : `⏭ 即将开始 · ${countdownLabel}`}
