@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.15",
+  "webVersion": "v0.9.16",
   "apkVersion": "1.9.8",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 1.9.8/v0.9.15：启用固定签名证书 debug.keystore，后续升级APK永久支持直接覆盖安装，彻底告别冲突卸载丢数据"
+  "notes": "升级 v0.9.16：全面完善账本功能（支持月份切换、收入/支出双环形图、账户汇总、搜索、按日分组及点击编辑单笔账单）"
 }

@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.15';
+const APP_VERSION = 'v0.9.16';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -129,6 +129,14 @@ export default function App() {
   const [timelineCategory, setTimelineCategory] = useState<'all' | 'routine' | 'work' | 'food'>('all');
   const [txFilterType, setTxFilterType] = useState<'all' | 'income' | 'expense'>('all');
   const [txFilterCat, setTxFilterCat] = useState<string>('all');
+  const [txSearch, setTxSearch] = useState('');
+  const [chartMode, setChartMode] = useState<'expense' | 'income'>('expense');
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [editTxType, setEditTxType] = useState<'expense' | 'income'>('expense');
+  const [editTxAmount, setEditTxAmount] = useState('');
+  const [editTxCategory, setEditTxCategory] = useState('');
+  const [editTxAccount, setEditTxAccount] = useState('微信');
+  const [editTxNote, setEditTxNote] = useState('');
   const [pinCode, setPinCode] = useState<string>(() => localStorage.getItem('lifeledger_pin_code') || '');
   const [pinLocked, setPinLocked] = useState<boolean>(() => Boolean(localStorage.getItem('lifeledger_pin_code')));
   const [pinInput, setPinInput] = useState('');
@@ -209,10 +217,16 @@ export default function App() {
   const [serverInput, setServerInput] = useState(getApiBase());
 
   const toastTimerRef = useRef<number | null>(null);
-  const currentMonth = useMemo(() => {
+  const [currentMonth, setCurrentMonth] = useState<string>(() => {
     const d = new Date();
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 7);
-  }, []);
+  });
+  const shiftMonth = (delta: number) => {
+    const [y, m] = currentMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    const next = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    setCurrentMonth(next);
+  };
 
   const refreshPermissions = useCallback(async () => {
     const [st, rt, guard] = await Promise.all([
@@ -645,19 +659,20 @@ export default function App() {
     [pantry],
   );
 
-  const expenseCategories = useMemo(
-    () => (summary?.categories || []).filter((c) => c.tx_type === 'expense'),
-    [summary],
+  const chartCategories = useMemo(
+    () => (summary?.categories || []).filter((c) => c.tx_type === chartMode),
+    [summary, chartMode],
   );
 
-  // SVG 环形图分段计算
+  // SVG 环形图分段计算（支持切换支出/收入构成）
   const donutSegments = useMemo(() => {
-    const total = summary?.total_expense || 0;
+    const total =
+      chartMode === 'expense' ? summary?.total_expense || 0 : summary?.total_income || 0;
     if (total <= 0) return [];
     const radius = 36;
     const circumference = 2 * Math.PI * radius;
     let offset = 0;
-    return expenseCategories.map((cat, idx) => {
+    return chartCategories.map((cat, idx) => {
       const ratio = cat.total / total;
       const dash = ratio * circumference;
       const seg = {
@@ -670,7 +685,7 @@ export default function App() {
       offset += dash;
       return seg;
     });
-  }, [expenseCategories, summary?.total_expense]);
+  }, [chartCategories, chartMode, summary?.total_expense, summary?.total_income]);
 
   const calPct = useMemo(() => {
     const target = nutrition?.targets.calories || 2000;
@@ -2099,12 +2114,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Tab 3: 账本与环形统计图 */}
+      {/* Tab 3: 全功能专业账本 */}
       {tab === 'ledger' && (
         <div>
           <div className="hero-card">
             <div className="row-between">
-              <span style={{ fontSize: 13, color: '#cbd5e1' }}>{currentMonth} 月度净结余</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  className="btn"
+                  style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => shiftMonth(-1)}
+                >
+                  ◀
+                </button>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: '#fff' }}>{currentMonth} 账本</span>
+                <button
+                  className="btn"
+                  style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => shiftMonth(1)}
+                >
+                  ▶
+                </button>
+              </div>
               <button
                 className="btn"
                 style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '5px 10px', fontSize: 12 }}
@@ -2121,13 +2152,17 @@ export default function App() {
             <div style={{ fontSize: 30, fontWeight: 800, margin: '8px 0' }}>
               ¥ {summary ? summary.balance.toFixed(2) : '0.00'}
             </div>
-            <div className="row-between" style={{ fontSize: 13, color: '#cbd5e1' }}>
-              <span>总收入 ¥{summary?.total_income.toFixed(2) ?? '0.00'}</span>
-              <span>总支出 ¥{summary?.total_expense.toFixed(2) ?? '0.00'}</span>
+            <div className="row-between" style={{ fontSize: 12.5, color: '#cbd5e1' }}>
+              <span>总收入 +¥{summary?.total_income.toFixed(2) ?? '0.00'}</span>
+              <span>总支出 -¥{summary?.total_expense.toFixed(2) ?? '0.00'}</span>
             </div>
             {summary?.budget_limit ? (
               <div style={{ marginTop: 10 }}>
-                <div className="progress-track" style={{ background: 'rgba(255,255,255,0.18)' }}>
+                <div className="row-between" style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 4 }}>
+                  <span>预算已用 {budgetPct}%</span>
+                  <span>剩余 ¥{Math.max(0, summary.budget_limit - summary.total_expense).toFixed(0)}</span>
+                </div>
+                <div className="progress-track" style={{ background: 'rgba(255,255,255,0.18)', marginTop: 0 }}>
                   <div
                     className="progress-fill"
                     style={{
@@ -2140,52 +2175,113 @@ export default function App() {
             ) : null}
           </div>
 
-          {donutSegments.length > 0 && (
-            <div className="timeline-card" style={{ marginBottom: 14 }}>
-              <div className="section-title" style={{ marginBottom: 12, fontSize: 15 }}>
-                <PieChart size={16} color="var(--primary)" /> 支出分类环形图
-              </div>
-              <div className="row-between" style={{ alignItems: 'center', gap: 16 }}>
-                <svg width="96" height="96" viewBox="0 0 96 96" style={{ flexShrink: 0 }}>
-                  {donutSegments.map((seg) => (
-                    <circle
-                      key={seg.category}
-                      cx="48"
-                      cy="48"
-                      r="36"
-                      fill="none"
-                      stroke={seg.color}
-                      strokeWidth="12"
-                      strokeDasharray={seg.dasharray}
-                      strokeDashoffset={seg.dashoffset}
-                      transform="rotate(-90 48 48)"
-                    />
-                  ))}
-                </svg>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {donutSegments.map((seg) => (
-                    <div key={seg.category} className="row-between" style={{ fontSize: 12 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            background: seg.color,
-                            display: 'inline-block',
-                          }}
-                        />
-                        {seg.category}
-                      </span>
-                      <strong>
-                        ¥{seg.total} ({seg.pct}%)
-                      </strong>
+          {/* 账户收支分布 */}
+          {transactions.length > 0 && (() => {
+            const accStats = ACCOUNTS.map((acc) => {
+              const list = transactions.filter((t) => t.account === acc);
+              const inc = list.filter((t) => t.tx_type === 'income').reduce((s, t) => s + t.amount, 0);
+              const exp = list.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
+              return { acc, inc, exp, net: inc - exp, count: list.length };
+            }).filter((x) => x.count > 0);
+            if (accStats.length === 0) return null;
+            return (
+              <div className="timeline-card" style={{ marginBottom: 14 }}>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>账户收支统计</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  {accStats.map((a) => (
+                    <div
+                      key={a.acc}
+                      style={{
+                        background: 'var(--surface-soft)',
+                        borderRadius: 12,
+                        padding: '8px 10px',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div className="row-between">
+                        <strong>{a.acc}</strong>
+                        <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{a.count}笔</span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                        收 ¥{a.inc.toFixed(0)} · 支 ¥{a.exp.toFixed(0)}
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
+            );
+          })()}
+
+          {(summary?.total_expense || 0) > 0 || (summary?.total_income || 0) > 0 ? (
+            <div className="timeline-card" style={{ marginBottom: 14 }}>
+              <div className="row-between" style={{ marginBottom: 12 }}>
+                <span className="section-title" style={{ fontSize: 15 }}>
+                  <PieChart size={16} color="var(--primary)" /> {chartMode === 'expense' ? '支出' : '收入'}构成
+                </span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    className={`chip ${chartMode === 'expense' ? 'selected' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => setChartMode('expense')}
+                  >
+                    支出
+                  </button>
+                  <button
+                    className={`chip ${chartMode === 'income' ? 'selected' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => setChartMode('income')}
+                  >
+                    收入
+                  </button>
+                </div>
+              </div>
+              {donutSegments.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', padding: 12 }}>
+                  本月暂无{chartMode === 'expense' ? '支出' : '收入'}记录
+                </div>
+              ) : (
+                <div className="row-between" style={{ alignItems: 'center', gap: 16 }}>
+                  <svg width="96" height="96" viewBox="0 0 96 96" style={{ flexShrink: 0 }}>
+                    {donutSegments.map((seg) => (
+                      <circle
+                        key={seg.category}
+                        cx="48"
+                        cy="48"
+                        r="36"
+                        fill="none"
+                        stroke={seg.color}
+                        strokeWidth="12"
+                        strokeDasharray={seg.dasharray}
+                        strokeDashoffset={seg.dashoffset}
+                        transform="rotate(-90 48 48)"
+                      />
+                    ))}
+                  </svg>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {donutSegments.map((seg) => (
+                      <div key={seg.category} className="row-between" style={{ fontSize: 12 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: '50%',
+                              background: seg.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                          {seg.category}
+                        </span>
+                        <strong>
+                          ¥{seg.total} ({seg.pct}%)
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          ) : null}
 
           <div className="section-header">
             <span className="section-title">
@@ -2198,17 +2294,36 @@ export default function App() {
 
           {(() => {
             const cats = Array.from(new Set(transactions.map((t) => t.category)));
+            const q = txSearch.trim().toLowerCase();
             const filteredTx = transactions.filter((t) => {
               if (txFilterType !== 'all' && t.tx_type !== txFilterType) return false;
               if (txFilterCat !== 'all' && t.category !== txFilterCat) return false;
+              if (q && !`${t.category} ${t.note} ${t.account}`.toLowerCase().includes(q)) return false;
               return true;
             });
             const filteredSum = filteredTx.reduce(
               (acc, t) => acc + (t.tx_type === 'income' ? t.amount : -t.amount),
               0,
             );
+
+            // 按日期分组
+            const groups = new Map<string, Transaction[]>();
+            for (const t of filteredTx) {
+              const dKey = t.tx_time.slice(0, 10);
+              const list = groups.get(dKey) || [];
+              list.push(t);
+              groups.set(dKey, list);
+            }
+
             return (
               <>
+                <input
+                  className="input"
+                  style={{ marginTop: 0, marginBottom: 8 }}
+                  placeholder="搜索账单（输入分类、备注或账户）"
+                  value={txSearch}
+                  onChange={(e) => setTxSearch(e.target.value)}
+                />
                 <div className="chip-group" style={{ marginTop: 0, marginBottom: 6 }}>
                   {(
                     [
@@ -2238,7 +2353,7 @@ export default function App() {
                 </div>
                 {filteredTx.length > 0 && (
                   <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 8 }}>
-                    筛选 {filteredTx.length} 笔 · 净额 {filteredSum >= 0 ? `+¥${filteredSum.toFixed(2)}` : `-¥${Math.abs(filteredSum).toFixed(2)}`}
+                    共 {filteredTx.length} 笔 · 净额 {filteredSum >= 0 ? `+¥${filteredSum.toFixed(2)}` : `-¥${Math.abs(filteredSum).toFixed(2)}`}（点击任意条目可编辑）
                   </div>
                 )}
                 <div className="timeline-wrapper">
@@ -2247,39 +2362,68 @@ export default function App() {
                       当前筛选暂无记账记录
                     </div>
                   ) : (
-                    filteredTx.map((tx) => (
-                      <div key={tx.id} className="timeline-card row-between">
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: 15 }}>
-                            {tx.category}
-                            <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}>
-                              [{tx.account}]
+                    Array.from(groups.entries()).map(([dateStr, items]) => {
+                      const dayInc = items.filter((i) => i.tx_type === 'income').reduce((s, i) => s + i.amount, 0);
+                      const dayExp = items.filter((i) => i.tx_type === 'expense').reduce((s, i) => s + i.amount, 0);
+                      return (
+                        <div key={dateStr} style={{ width: '100%', marginBottom: 10 }}>
+                          <div className="row-between" style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 5, padding: '0 4px' }}>
+                            <strong>{dateStr}</strong>
+                            <span>
+                              {dayInc > 0 ? `收 +¥${dayInc.toFixed(0)} ` : ''}
+                              {dayExp > 0 ? `支 -¥${dayExp.toFixed(0)}` : ''}
                             </span>
                           </div>
-                          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-                            {tx.tx_time.replace('T', ' ').slice(5, 16)}
-                            {tx.note ? ` · ${tx.note}` : ''}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {items.map((tx) => (
+                              <div
+                                key={tx.id}
+                                className="timeline-card row-between"
+                                style={{ cursor: 'pointer', padding: '11px 13px' }}
+                                onClick={() => {
+                                  setEditingTx(tx);
+                                  setEditTxType(tx.tx_type);
+                                  setEditTxAmount(String(tx.amount));
+                                  setEditTxCategory(tx.category);
+                                  setEditTxAccount(tx.account || '微信');
+                                  setEditTxNote(tx.note || '');
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: 14.5 }}>
+                                    {tx.category}
+                                    <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}>
+                                      [{tx.account}]
+                                    </span>
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 3 }}>
+                                    {tx.tx_time.slice(11, 16)}
+                                    {tx.note ? ` · ${tx.note}` : ''}
+                                  </div>
+                                </div>
+                                <div className="row-between" onClick={(e) => e.stopPropagation()}>
+                                  <strong
+                                    style={{
+                                      fontSize: 15.5,
+                                      color: tx.tx_type === 'expense' ? 'var(--red)' : 'var(--green)',
+                                    }}
+                                  >
+                                    {tx.tx_type === 'expense' ? '-' : '+'}¥{tx.amount.toFixed(2)}
+                                  </strong>
+                                  <button
+                                    className="btn btn-soft"
+                                    style={{ padding: 6 }}
+                                    onClick={() => void store.deleteTransaction(tx.id).then(refreshAll)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </div>
-                        <div className="row-between">
-                          <strong
-                            style={{
-                              fontSize: 16,
-                              color: tx.tx_type === 'expense' ? 'var(--red)' : 'var(--green)',
-                            }}
-                          >
-                            {tx.tx_type === 'expense' ? '-' : '+'}¥{tx.amount.toFixed(2)}
-                          </strong>
-                          <button
-                            className="btn btn-soft"
-                            style={{ padding: 7 }}
-                            onClick={() => void store.deleteTransaction(tx.id).then(refreshAll)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </>
@@ -4173,7 +4317,92 @@ export default function App() {
               >
                 保存记账
               </button>
-              <button className="btn btn-soft" onClick={() => setShowAddTx(false)}>取消</button>
+              <button className="btn btn-soft" style={{ width: '100%', marginTop: 8 }} onClick={() => setShowAddTx(false)}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 编辑账单抽屉 */}
+      {editingTx && (
+        <div className="modal-backdrop" onClick={() => setEditingTx(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <h3 style={{ marginTop: 0 }}>编辑账单</h3>
+            <div className="chip-group">
+              <button
+                className={`chip ${editTxType === 'expense' ? 'selected' : ''}`}
+                onClick={() => setEditTxType('expense')}
+              >
+                支出
+              </button>
+              <button
+                className={`chip ${editTxType === 'income' ? 'selected' : ''}`}
+                onClick={() => setEditTxType('income')}
+              >
+                收入
+              </button>
+            </div>
+            <input
+              className="input"
+              type="number"
+              placeholder="金额 (元)"
+              value={editTxAmount}
+              onChange={(e) => setEditTxAmount(e.target.value)}
+            />
+            <div className="chip-group">
+              {(editTxType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
+                <button
+                  key={c}
+                  className={`chip ${editTxCategory === c ? 'selected' : ''}`}
+                  onClick={() => setEditTxCategory(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <div className="chip-group">
+              {ACCOUNTS.map((a) => (
+                <button
+                  key={a}
+                  className={`chip ${editTxAccount === a ? 'selected' : ''}`}
+                  onClick={() => setEditTxAccount(a)}
+                >
+                  {a}
+                </button>
+              ))}
+            </div>
+            <input
+              className="input"
+              placeholder="备注"
+              value={editTxNote}
+              onChange={(e) => setEditTxNote(e.target.value)}
+            />
+            <div className="btn-row">
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const val = Number(editTxAmount);
+                  if (!val || val <= 0) return;
+                  void store
+                    .updateTransaction(editingTx.id, {
+                      tx_type: editTxType,
+                      amount: val,
+                      category: editTxCategory,
+                      account: editTxAccount,
+                      note: editTxNote,
+                    })
+                    .then(() => {
+                      setEditingTx(null);
+                      showToast('账单已修改');
+                      void refreshAll();
+                    });
+                }}
+              >
+                保存修改
+              </button>
+              <button className="btn btn-soft" onClick={() => setEditingTx(null)}>取消</button>
             </div>
           </div>
         </div>

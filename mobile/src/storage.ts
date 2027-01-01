@@ -231,6 +231,21 @@ export const store = {
     return tx;
   },
 
+  async updateTransaction(
+    id: number,
+    patch: Partial<Pick<Transaction, 'tx_type' | 'amount' | 'category' | 'account' | 'note'>>,
+  ): Promise<void> {
+    const db = loadLocal();
+    const tx = db.transactions.find((t) => t.id === id);
+    if (!tx) return;
+    if (patch.tx_type) tx.tx_type = patch.tx_type;
+    if (patch.amount !== undefined && patch.amount > 0) tx.amount = Number(patch.amount.toFixed(2));
+    if (patch.category !== undefined) tx.category = patch.category.trim() || tx.category;
+    if (patch.account !== undefined) tx.account = patch.account;
+    if (patch.note !== undefined) tx.note = patch.note.trim();
+    saveLocal(db);
+  },
+
   async quickTransaction(text: string): Promise<Transaction> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.quickTransaction(text);
     const match = text.match(/(\d+(?:\.\d{1,2})?)/);
