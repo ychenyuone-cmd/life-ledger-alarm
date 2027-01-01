@@ -1582,6 +1582,340 @@ export const store = {
   },
 };
 
+export interface AiProposalAlarm {
+  selected: boolean;
+  title: string;
+  description: string;
+  task_type: TaskType;
+  remind_at: string;
+  end_at: string;
+  conflictTitle?: string;
+}
+
+export interface AiProposalTx {
+  selected: boolean;
+  tx_type: 'expense' | 'income';
+  amount: number;
+  category: string;
+  account: string;
+  note: string;
+}
+
+export interface AiProposalDelete {
+  selected: boolean;
+  id: number;
+  title: string;
+  remind_at: string;
+}
+
+export interface AiProposal {
+  kind: 'reply' | 'actions';
+  source: 'deepseek' | 'local';
+  summary: string;
+  alarms: AiProposalAlarm[];
+  transactions: AiProposalTx[];
+  deletes: AiProposalDelete[];
+}
+
+export async function previewAiCommand(rawText: string): Promise<AiProposal> {
+  const text = rawText.trim();
+  if (!text) {
+    return { kind: 'reply', source: 'local', summary: '请输入指令或问题', alarms: [], transactions: [], deletes: [] };
+  }
+
+  const db = loadLocal();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const now = new Date();
+  const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+  // 1. 优先尝试 DeepSeek / 大模型 Agent（支持一次性拆解多条任务、记账与删重提案）
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const llmCfg = await getLlmConfig();
+      if (llmCfg.apiKey) {
+        const todayAlarms = db.alarms
+          .filter((a) => a.remind_at.startsWith(todayPrefix))
+          .map((a) => ({
+            id: a.id,
+            title: a.title,
+            type: a.task_type,
+            start: a.remind_at,
+            end: a.end_at || '',
+            status: a.status,
+          }));
+        const todayTx = db.transactions.filter((t) => t.tx_time.startsWith(todayPrefix));
+        const pantrySummary = db.pantry.map((p) => `${p.name}(${p.quantity})`).join('、') || '空';
+        const systemPrompt =
+          '你是「小满生活」App 的个人智能 Agent。只输出严格合法的 JSON（不要 markdown 代码块）。\n' +
+          'JSON 结构：\n' +
+          '{\n' +
+          '  "kind": "reply" 或 "actions",\n' +
+          '  "summary": "简明中文说明（如回答问题或概括即将执行的操作）",\n' +
+          '  "alarms": [{"title":"","description":"","task_type":"general|meal|grocery|bill","remind_at":"YYYY-MM-DDTHH:mm:00","end_at":"YYYY-MM-DDTHH:mm:00"}],\n' +
+          '  "transactions": [{"tx_type":"expense|income","amount":数字,"category":"餐饮|买菜|跑单收入|跑单成本|特产代销|其他","account":"微信|支付宝|信用卡|银行卡","note":""}],\n' +
+          '  "deleteIds": [数字id]\n' +
+          '}\n' +
+          '规则：\n' +
+          '- 若用户在提问、核对、查询，kind 设为 "reply"，alarms/transactions/deleteIds 留空。\n' +
+          '- 若用户在安排任务或记账，kind 设为 "actions"，拆解出对应的 alarms / transactions / deleteIds 供用户弹窗确认；尽量避开已有未完成日程时间冲突与同餐次重复。';
+        const userPrompt =
+          `当前时间：${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}\n` +
+          `今日日程(${todayAlarms.length}项)：${JSON.stringify(todayAlarms)}\n` +
+          `今日收支(${todayTx.length}笔)：${JSON.stringify(todayTx.map((t) => ({ type: t.tx_type, amount: t.amount, cat: t.category, note: t.note })))}\n` +
+          `冰箱库存：${pantrySummary}\n` +
+          `用户输入：${text}`;
+
+        const aiRes = await callLlmAgent({ systemPrompt, userPrompt });
+        if (aiRes.ok && aiRes.content) {
+          const rawJson = aiRes.content
+            .trim()
+            .replace(/^```(?:json)?/i, '')
+            .replace(/```$/i, '')
+            .trim();
+          const parsed = JSON.parse(rawJson) as {
+            kind?: 'reply' | 'actions';
+            summary?: string;
+            alarms?: Array<{
+              title: string;
+              description?: string;
+              task_type?: TaskType;
+              remind_at: string;
+              end_at?: string;
+            }>;
+            transactions?: Array<{
+              tx_type?: 'expense' | 'income';
+              amount: number;
+              category?: string;
+              account?: string;
+              note?: string;
+            }>;
+            deleteIds?: number[];
+          };
+
+          const alarms: AiProposalAlarm[] = Array.isArray(parsed.alarms)
+            ? parsed.alarms
+                .filter((a) => a && a.title && a.remind_at)
+                .map((a) => {
+                  const endAt =
+                    a.end_at ||
+                    (() => {
+                      const d = new Date(a.remind_at);
+                      if (Number.isNaN(d.getTime())) return a.remind_at;
+                      const e = new Date(d.getTime() + 30 * 60000);
+                      return `${e.getFullYear()}-${pad(e.getMonth() + 1)}-${pad(e.getDate())}T${pad(e.getHours())}:${pad(e.getMinutes())}:00`;
+                    })();
+                  const conflicts = store.findConflicts(null, a.remind_at, endAt);
+                  return {
+                    selected: true,
+                    title: a.title,
+                    description: a.description || '由 DeepSeek Agent 规划',
+                    task_type: a.task_type || 'general',
+                    remind_at: a.remind_at,
+                    end_at: endAt,
+                    conflictTitle: conflicts[0]?.title,
+                  };
+                })
+            : [];
+
+          const transactions: AiProposalTx[] = Array.isArray(parsed.transactions)
+            ? parsed.transactions
+                .filter((t) => t && Number(t.amount) > 0)
+                .map((t) => ({
+                  selected: true,
+                  tx_type: t.tx_type === 'income' ? 'income' : 'expense',
+                  amount: Number(t.amount),
+                  category: t.category || '其他',
+                  account: t.account || '微信',
+                  note: t.note || text,
+                }))
+            : [];
+
+          const deleteSet = new Set((parsed.deleteIds || []).map((n) => Number(n)));
+          const deletes: AiProposalDelete[] = db.alarms
+            .filter((a) => deleteSet.has(a.id))
+            .map((a) => ({
+              selected: true,
+              id: a.id,
+              title: a.title,
+              remind_at: a.remind_at,
+            }));
+
+          if (parsed.kind === 'reply' && alarms.length === 0 && transactions.length === 0 && deletes.length === 0) {
+            return {
+              kind: 'reply',
+              source: 'deepseek',
+              summary: parsed.summary || '已完成查询',
+              alarms: [],
+              transactions: [],
+              deletes: [],
+            };
+          }
+
+          if (alarms.length > 0 || transactions.length > 0 || deletes.length > 0) {
+            return {
+              kind: 'actions',
+              source: 'deepseek',
+              summary: parsed.summary || `DeepSeek Agent 为你整理了以下待确认操作：`,
+              alarms,
+              transactions,
+              deletes,
+            };
+          }
+        }
+      }
+    } catch {
+      // DeepSeek 超时或解析失败时平滑回退本地预览
+    }
+  }
+
+  // 2. 本地智能引擎预览（问句直接回答，操作生成待确认提案）
+  const isQuestion =
+    /[?？]$/.test(text) ||
+    /(吗[？?]?$|几[次个笔点顿]|多少|有什么|有啥|查一下|看看|统计|核对一下|是不是)/.test(text);
+  if (isQuestion || /(去重|清理重复|合并重复)/.test(text)) {
+    const res = await store.runAiCommand(text);
+    return { kind: 'reply', source: 'local', summary: res.message, alarms: [], transactions: [], deletes: [] };
+  }
+
+  // 尝试匹配单个/多个带时间或“提醒/买菜/吃饭/跑单/代销/打扫/起床”等本地提案
+  if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
+    const res = await store.runAiCommand(text);
+    return { kind: 'reply', source: 'local', summary: res.message, alarms: [], transactions: [], deletes: [] };
+  }
+
+  const isExpenseOrIncome =
+    /(花了|消费|支出|付了|赚了|收入|入账|收款|买菜花了)/.test(text) ||
+    (/^\D*\d+(?:\.\d{1,2})?\D*$/.test(text) && !/(点|分|提醒|闹钟|闹铃|吃饭|买菜|跑单|开会|起床)/.test(text));
+  if (isExpenseOrIncome) {
+    const match = text.match(/(\d+(?:\.\d{1,2})?)/);
+    if (match) {
+      const amount = Number(match[1]);
+      const isIncome =
+        /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金)/.test(text) &&
+        !/(加油|充电|花了|支出|成本|买)/.test(text);
+      const account = text.includes('支付宝')
+        ? '支付宝'
+        : text.includes('信用卡')
+          ? '信用卡'
+          : text.includes('银行卡')
+            ? '银行卡'
+            : '微信';
+      const category = isIncome
+        ? text.includes('跑单')
+          ? '跑单收入'
+          : /(代销|特产|代发)/.test(text)
+            ? '特产代销'
+            : '其他收入'
+        : /(加油|充电|保养)/.test(text)
+          ? '跑单成本'
+          : text.includes('买菜')
+            ? '买菜'
+            : /(饭|外卖|吃)/.test(text)
+              ? '餐饮'
+              : text.includes('车')
+                ? '交通'
+                : '其他';
+      return {
+        kind: 'actions',
+        source: 'local',
+        summary: '识别到一笔记账操作，请核对后确认记入账本：',
+        alarms: [],
+        transactions: [{ selected: true, tx_type: isIncome ? 'income' : 'expense', amount, category, account, note: text }],
+        deletes: [],
+      };
+    }
+  }
+
+  // 通用单条日程提案（支持 “16点半买菜”、“明天9点半发圈”、“提醒我洗衣服” 等）
+  const task_type: TaskType = text.includes('买菜')
+    ? 'grocery'
+    : /(吃饭|早饭|午饭|晚饭|早餐|午餐|晚餐|做饭)/.test(text)
+      ? 'meal'
+      : /(还款|跑单|代销|收款|交费)/.test(text)
+        ? 'bill'
+        : 'general';
+  const target = new Date(Date.now() + 30 * 60000);
+  const m = text.match(/(\d{1,2})\s*[点:：]\s*(\d{1,2}|半)?/);
+  if (m) {
+    let hh = Math.min(23, Number(m[1]));
+    if (/(下午|晚上|傍晚)/.test(text) && hh < 12) hh += 12;
+    const mm = m[2] === '半' ? 30 : m[2] ? Math.min(59, Number(m[2])) : 0;
+    target.setHours(hh, mm, 0, 0);
+    if (target.getTime() <= Date.now() || text.includes('明天')) {
+      target.setDate(target.getDate() + 1);
+    }
+  }
+  const endD = new Date(target.getTime() + 45 * 60000);
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  const remindAt = fmt(target);
+  const endAt = fmt(endD);
+  const conflicts = store.findConflicts(null, remindAt, endAt);
+  return {
+    kind: 'actions',
+    source: 'local',
+    summary: '已根据你的描述生成日程提案，确认后将写入时间轴并设置闹钟：',
+    alarms: [
+      {
+        selected: true,
+        title: text.replace(/^(提醒我|帮我加个?|新增|安排)\s*/, '').trim() || text,
+        description: '由智能助手根据指令创建',
+        task_type,
+        remind_at: remindAt,
+        end_at: endAt,
+        conflictTitle: conflicts[0]?.title,
+      },
+    ],
+    transactions: [],
+    deletes: [],
+  };
+}
+
+export async function applyAiProposal(proposal: AiProposal): Promise<string> {
+  let addedAlarms = 0;
+  let addedTx = 0;
+  let deleted = 0;
+
+  const delIds = proposal.deletes.filter((d) => d.selected).map((d) => d.id);
+  if (delIds.length > 0) {
+    const db = loadLocal();
+    const delSet = new Set(delIds);
+    db.alarms = db.alarms.filter((a) => !delSet.has(a.id));
+    saveLocal(db);
+    deleted = delIds.length;
+  }
+
+  for (const a of proposal.alarms) {
+    if (!a.selected || !a.title.trim()) continue;
+    await store.createAlarm({
+      title: a.title.trim(),
+      description: a.description,
+      task_type: a.task_type,
+      remind_at: a.remind_at,
+      end_at: a.end_at,
+    });
+    addedAlarms += 1;
+  }
+
+  for (const t of proposal.transactions) {
+    if (!t.selected || !t.amount || t.amount <= 0) continue;
+    await store.createTransaction({
+      tx_type: t.tx_type,
+      amount: t.amount,
+      category: t.category,
+      account: t.account,
+      note: t.note,
+    });
+    addedTx += 1;
+  }
+
+  const parts: string[] = [];
+  if (addedAlarms > 0) parts.push(`新增 ${addedAlarms} 项日程`);
+  if (addedTx > 0) parts.push(`记入 ${addedTx} 笔账单`);
+  if (deleted > 0) parts.push(`清理 ${deleted} 项日程`);
+  return parts.length > 0 ? `已确认执行：${parts.join('、')}` : '未勾选任何操作';
+}
+
 /**
  * 智能解析任务结束补填的一句话（支持同时拆出收入与支出，例如："跑了18单赚了165，充电花了12"）。
  */

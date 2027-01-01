@@ -32,14 +32,17 @@ import {
   type UserProfile,
 } from './api';
 import {
+  applyAiProposal,
   exportLocalBackup,
   getRunMode,
   importLocalBackup,
   parseWrapUpSmartText,
+  previewAiCommand,
   restoreFromNativeVaultIfEmpty,
   setRunMode,
   store,
   syncSettingsSnapshot,
+  type AiProposal,
   type AppRunMode,
   type DailyBrief,
 } from './storage';
@@ -81,7 +84,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.2.1';
+const APP_VERSION = 'v2.2.2';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -262,6 +265,8 @@ export default function App() {
   const [llmModel, setLlmModel] = useState('deepseek-chat');
   const [llmApiKey, setLlmApiKey] = useState('');
   const [llmBusy, setLlmBusy] = useState(false);
+  const [pendingAiProposal, setPendingAiProposal] = useState<AiProposal | null>(null);
+  const [aiThinking, setAiThinking] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const [currentMonth, setCurrentMonth] = useState<string>(() => {
@@ -717,14 +722,21 @@ export default function App() {
   };
 
   const handleQuickSubmit = async () => {
-    if (!quickText.trim()) return;
+    const raw = quickText.trim();
+    if (!raw || aiThinking) return;
+    setAiThinking(true);
     try {
-      const res = await store.runAiCommand(quickText);
-      setQuickText('');
-      showToast(res.message);
-      await refreshAll();
+      const proposal = await previewAiCommand(raw);
+      if (proposal.kind === 'reply') {
+        setQuickText('');
+        showToast(proposal.summary);
+      } else {
+        setPendingAiProposal(proposal);
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '指令识别失败');
+    } finally {
+      setAiThinking(false);
     }
   };
 
@@ -1641,6 +1653,20 @@ export default function App() {
                               onClick={() => openAdjustModal(alarm)}
                             >
                               调整 / 不接受
+                            </button>
+                            <button
+                              className="btn btn-danger-soft"
+                              style={{ padding: '7px 10px', fontSize: 12, borderRadius: 12 }}
+                              onClick={() => {
+                                if (window.confirm(`确定删除日程「${alarm.title}」吗？`)) {
+                                  void store.deleteAlarm(alarm.id).then(() => {
+                                    showToast('已删除该日程');
+                                    void refreshAll();
+                                  });
+                                }
+                              }}
+                            >
+                              <Trash2 size={13} /> 删除
                             </button>
                           </div>
                         </div>
@@ -4936,6 +4962,189 @@ export default function App() {
                 保存修改
               </button>
               <button className="btn btn-soft" onClick={() => setEditingTx(null)}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {pendingAiProposal && (
+        <div className="modal-backdrop" onClick={() => setPendingAiProposal(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '82vh', overflowY: 'auto' }}>
+            <div className="sheet-handle" />
+            <div className="row-between" style={{ marginBottom: 6 }}>
+              <h3 style={{ margin: 0 }}>
+                {pendingAiProposal.source === 'deepseek' ? '🤖 DeepSeek Agent 操作确认' : '✨ 智能操作确认'}
+              </h3>
+              <span className="pill pill-muted" style={{ fontSize: 11 }}>
+                需确认后写入
+              </span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 12, lineHeight: 1.5 }}>
+              {pendingAiProposal.summary}
+            </div>
+
+            {pendingAiProposal.alarms.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>拟新增日程 ({pendingAiProposal.alarms.length})</div>
+                {pendingAiProposal.alarms.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: 10,
+                      borderRadius: 12,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-soft)',
+                      marginBottom: 8,
+                    }}
+                  >
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, fontSize: 12.5, fontWeight: 700 }}>
+                      <input
+                        type="checkbox"
+                        checked={item.selected}
+                        onChange={(e) => {
+                          const next = [...pendingAiProposal.alarms];
+                          next[idx] = { ...item, selected: e.target.checked };
+                          setPendingAiProposal({ ...pendingAiProposal, alarms: next });
+                        }}
+                      />
+                      <span>启用此项</span>
+                      {item.conflictTitle && (
+                        <span style={{ color: 'var(--danger)', fontSize: 11, fontWeight: 600 }}>
+                          ⚠️ 与「{item.conflictTitle}」冲突
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      className="input"
+                      style={{ marginTop: 0, marginBottom: 6, fontSize: 13 }}
+                      value={item.title}
+                      onChange={(e) => {
+                        const next = [...pendingAiProposal.alarms];
+                        next[idx] = { ...item, title: e.target.value };
+                        setPendingAiProposal({ ...pendingAiProposal, alarms: next });
+                      }}
+                    />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <input
+                        type="datetime-local"
+                        className="input"
+                        style={{ marginTop: 0, fontSize: 11.5, padding: '6px 8px' }}
+                        value={(item.remind_at || '').slice(0, 16)}
+                        onChange={(e) => {
+                          const val = e.target.value ? `${e.target.value}:00` : item.remind_at;
+                          const next = [...pendingAiProposal.alarms];
+                          next[idx] = { ...item, remind_at: val };
+                          setPendingAiProposal({ ...pendingAiProposal, alarms: next });
+                        }}
+                      />
+                      <input
+                        type="datetime-local"
+                        className="input"
+                        style={{ marginTop: 0, fontSize: 11.5, padding: '6px 8px' }}
+                        value={(item.end_at || '').slice(0, 16)}
+                        onChange={(e) => {
+                          const val = e.target.value ? `${e.target.value}:00` : item.end_at;
+                          const next = [...pendingAiProposal.alarms];
+                          next[idx] = { ...item, end_at: val };
+                          setPendingAiProposal({ ...pendingAiProposal, alarms: next });
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {pendingAiProposal.transactions.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>拟记入账本 ({pendingAiProposal.transactions.length})</div>
+                {pendingAiProposal.transactions.map((t, idx) => (
+                  <label
+                    key={idx}
+                    className="row-between"
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-soft)',
+                      marginBottom: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={t.selected}
+                        onChange={(e) => {
+                          const next = [...pendingAiProposal.transactions];
+                          next[idx] = { ...t, selected: e.target.checked };
+                          setPendingAiProposal({ ...pendingAiProposal, transactions: next });
+                        }}
+                      />
+                      <span>
+                        {t.tx_type === 'income' ? '收入' : '支出'} · {t.category}（{t.account}）
+                      </span>
+                    </span>
+                    <strong style={{ color: t.tx_type === 'income' ? 'var(--green)' : 'var(--danger)' }}>
+                      ¥{t.amount}
+                    </strong>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {pendingAiProposal.deletes.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: 'var(--danger)' }}>
+                  拟清理/删除日程 ({pendingAiProposal.deletes.length})
+                </div>
+                {pendingAiProposal.deletes.map((d, idx) => (
+                  <label
+                    key={d.id}
+                    className="row-between"
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(220,38,38,0.25)',
+                      background: 'rgba(220,38,38,0.06)',
+                      marginBottom: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={d.selected}
+                        onChange={(e) => {
+                          const next = [...pendingAiProposal.deletes];
+                          next[idx] = { ...d, selected: e.target.checked };
+                          setPendingAiProposal({ ...pendingAiProposal, deletes: next });
+                        }}
+                      />
+                      <span>{d.title}</span>
+                    </span>
+                    <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.remind_at.slice(11, 16)}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <div className="btn-row">
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={async () => {
+                  const msg = await applyAiProposal(pendingAiProposal);
+                  setPendingAiProposal(null);
+                  setQuickText('');
+                  showToast(msg);
+                  await refreshAll();
+                }}
+              >
+                确认执行
+              </button>
+              <button className="btn btn-soft" onClick={() => setPendingAiProposal(null)}>
+                取消
+              </button>
             </div>
           </div>
         </div>

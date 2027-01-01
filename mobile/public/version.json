@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.2.1",
-  "apkVersion": "2.2.1",
+  "webVersion": "v2.2.2",
+  "apkVersion": "2.2.2",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.2.1 将 targetSdkVersion 调整为 33，从系统根源解除 Android 14 每次覆盖安装自动回收“锁屏全屏弹屏权限”的限制。"
+  "releaseNotes": "v2.2.2 新增智能 Agent 操作确认弹窗（可勾选、修改时间与标题后确认执行），并在所有待办日程卡片直接增加「删除」按钮。"
 }
