@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.5.4';
+const APP_VERSION = 'v0.5.5';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -1930,45 +1930,7 @@ export default function App() {
               onChange={(e) => setAdjustDesc(e.target.value)}
             />
 
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>
-              直接选择新的提醒时间点
-            </div>
-            <div className="chip-group" style={{ marginTop: 6 }}>
-              {(() => {
-                const nowMs = Date.now();
-                const baseD = new Date();
-                const slots: Array<[string, string]> = [];
-                // 自动生成今天接下来最近的整点/半点时段（最多 6 个），再加上明天早上
-                const nextHalf = new Date(baseD);
-                nextHalf.setMinutes(baseD.getMinutes() < 30 ? 30 : 0, 0, 0);
-                if (baseD.getMinutes() >= 30) nextHalf.setHours(nextHalf.getHours() + 1);
-                for (let i = 0; i < 6; i++) {
-                  const t = new Date(nextHalf.getTime() + i * 30 * 60000);
-                  if (t.getDate() === baseD.getDate() && t.getTime() > nowMs) {
-                    const pad = (n: number) => String(n).padStart(2, '0');
-                    const label = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
-                    const iso = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${label}`;
-                    slots.push([`今天 ${label}`, iso]);
-                  }
-                }
-                const tomD = new Date(adjustTime || adjustModalAlarm.remind_at);
-                tomD.setDate(tomD.getDate() + 1);
-                const tomIso = new Date(tomD.getTime() - tomD.getTimezoneOffset() * 60000)
-                  .toISOString()
-                  .slice(0, 16);
-                slots.push([`明天 ${tomIso.slice(11, 16)}`, tomIso]);
-                return slots.map(([label, val]) => (
-                  <button
-                    key={label}
-                    className={`chip ${adjustTime === val ? 'selected' : ''}`}
-                    onClick={() => setAdjustTime(val)}
-                  >
-                    {label}
-                  </button>
-                ));
-              })()}
-            </div>
-
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>新的开始时间</div>
             <input
               className="input"
               type="datetime-local"
@@ -2179,23 +2141,7 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>快捷时间</div>
-            <div className="chip-group" style={{ marginTop: 6 }}>
-              {[
-                ['15分钟后', offsetLocalIso(15)],
-                ['1小时后', offsetLocalIso(60)],
-                ['今晚20:30', targetHourIso(20, 30)],
-                ['明早09:30', targetHourIso(9, 30)],
-              ].map(([label, val]) => (
-                <button
-                  key={label}
-                  className={`chip ${alarmTime === val ? 'selected' : ''}`}
-                  onClick={() => setAlarmTime(val)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>开始时间</div>
             <input
               className="input"
               type="datetime-local"
