@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.4.4';
+const APP_VERSION = 'v0.4.5';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -98,6 +98,9 @@ export default function App() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [groceryModalAlarm, setGroceryModalAlarm] = useState<AlarmItem | null>(null);
   const [mealModalAlarm, setMealModalAlarm] = useState<AlarmItem | null>(null);
+  const [adjustModalAlarm, setAdjustModalAlarm] = useState<AlarmItem | null>(null);
+  const [adjustTitle, setAdjustTitle] = useState('');
+  const [adjustTime, setAdjustTime] = useState('');
 
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
   const [groceryCustom, setGroceryCustom] = useState('');
@@ -204,6 +207,14 @@ export default function App() {
     const timer = window.setInterval(checkDue, 5000);
     return () => window.clearInterval(timer);
   }, [alarms, dismissedIds, ringingAlarm]);
+
+  const openAdjustModal = (alarm: AlarmItem) => {
+    stopRingtone();
+    setRingingAlarm(null);
+    setAdjustTitle(alarm.title);
+    setAdjustTime(alarm.remind_at.slice(0, 16));
+    setAdjustModalAlarm(alarm);
+  };
 
   const openSmartComplete = (alarm: AlarmItem) => {
     stopRingtone();
@@ -551,7 +562,7 @@ export default function App() {
                             {alarm.status === 'done'
                               ? '已完成'
                               : alarm.status === 'skipped'
-                                ? '不干了'
+                                ? '已不接受'
                                 : isOverdue
                                   ? '已到点'
                                   : alarm.status === 'snoozed'
@@ -599,26 +610,16 @@ export default function App() {
                             <button
                               className="btn btn-soft"
                               style={{ padding: '9px 10px' }}
-                              onClick={() =>
-                                void store.snoozeAlarm(alarm.id).then(() => {
-                                  showToast(`已推迟 ${alarm.snooze_minutes} 分钟`);
-                                  void refreshAll();
-                                })
-                              }
+                              onClick={() => openAdjustModal(alarm)}
                             >
-                              推迟
+                              调时间
                             </button>
                             <button
                               className="btn btn-soft"
                               style={{ padding: '9px 10px', color: 'var(--muted)' }}
-                              onClick={() =>
-                                void store.skipAlarm(alarm.id).then(() => {
-                                  showToast('已标记「不干了」，不再提醒');
-                                  void refreshAll();
-                                })
-                              }
+                              onClick={() => openAdjustModal(alarm)}
                             >
-                              不干了
+                              不接受
                             </button>
                             <button
                               className="btn btn-danger-soft"
@@ -1176,17 +1177,9 @@ export default function App() {
             <button
               className="btn btn-soft"
               style={{ padding: 13, fontSize: 15 }}
-              onClick={() => {
-                stopRingtone();
-                const id = ringingAlarm.id;
-                setRingingAlarm(null);
-                void store.skipAlarm(id).then(() => {
-                  showToast('已标记「不干了」');
-                  void refreshAll();
-                });
-              }}
+              onClick={() => openAdjustModal(ringingAlarm)}
             >
-              今天不干了（跳过）
+              正忙 / 不接受（改时间或改新日程）
             </button>
             <button
               className="btn btn-soft"
@@ -1368,7 +1361,28 @@ export default function App() {
                     <div style={{ fontWeight: 700, fontSize: 14 }}>{opt.dish_name}</div>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
                       {opt.calories} kcal · 蛋白 {opt.protein_g}g · 蔬菜 {opt.veggies_g}g
+                      {opt.cook_minutes ? ` · 约${opt.cook_minutes}分钟` : ''}
                     </div>
+                    {isSel && opt.steps && opt.steps.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          background: 'var(--surface)',
+                          fontSize: 12,
+                          lineHeight: 1.55,
+                          color: 'var(--text)',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--orange)' }}>
+                          {opt.mode === 'home' ? '具体做法步骤：' : '外卖健康点单建议：'}
+                        </div>
+                        {opt.steps.map((s, idx) => (
+                          <div key={idx}>{idx + 1}. {s}</div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1385,6 +1399,114 @@ export default function App() {
                 吃好了（记录营养 + 同步记账）
               </button>
               <button className="btn btn-soft" onClick={() => setMealModalAlarm(null)}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 不接受日程 / 调整时间 / 改新日程抽屉 */}
+      {adjustModalAlarm && (
+        <div className="modal-backdrop" onClick={() => setAdjustModalAlarm(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <h3 style={{ marginTop: 0 }}>调整或更改日程</h3>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 8 }}>
+              当前在忙或不接受原安排？可直接改时间、换新日程或跳过本次：
+            </div>
+
+            <div className="chip-group">
+              {[
+                ['+15分钟', 15],
+                ['+30分钟', 30],
+                ['+1小时', 60],
+                ['+2小时', 120],
+              ].map(([label, mins]) => (
+                <button
+                  key={String(label)}
+                  className="chip selected"
+                  onClick={() =>
+                    void store
+                      .updateAlarm(adjustModalAlarm.id, {
+                        remind_at: offsetLocalIso(Number(mins)),
+                        status: 'snoozed',
+                      })
+                      .then(() => {
+                        setAdjustModalAlarm(null);
+                        showToast(`已顺延 ${label}`);
+                        void refreshAll();
+                      })
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                className="chip"
+                onClick={() => {
+                  const d = new Date(adjustModalAlarm.remind_at);
+                  d.setDate(d.getDate() + 1);
+                  const nextIso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, 16);
+                  void store
+                    .updateAlarm(adjustModalAlarm.id, { remind_at: nextIso, status: 'pending' })
+                    .then(() => {
+                      setAdjustModalAlarm(null);
+                      showToast('已移到明天同一时间');
+                      void refreshAll();
+                    });
+                }}
+              >
+                移到明天
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 14 }}>或直接修改为新日程与新时间</div>
+            <input
+              className="input"
+              placeholder="输入新的日程内容"
+              value={adjustTitle}
+              onChange={(e) => setAdjustTitle(e.target.value)}
+            />
+            <input
+              className="input"
+              type="datetime-local"
+              value={adjustTime}
+              onChange={(e) => setAdjustTime(e.target.value)}
+            />
+
+            <div className="btn-row">
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() =>
+                  void store
+                    .updateAlarm(adjustModalAlarm.id, {
+                      title: adjustTitle,
+                      remind_at: adjustTime,
+                      status: 'pending',
+                    })
+                    .then(() => {
+                      setAdjustModalAlarm(null);
+                      showToast('已保存新的日程安排');
+                      void refreshAll();
+                    })
+                }
+              >
+                保存新日程
+              </button>
+              <button
+                className="btn btn-soft"
+                onClick={() =>
+                  void store.skipAlarm(adjustModalAlarm.id).then(() => {
+                    setAdjustModalAlarm(null);
+                    showToast('已标记为「不接受」，不再提醒');
+                    void refreshAll();
+                  })
+                }
+              >
+                不接受本次
+              </button>
             </div>
           </div>
         </div>

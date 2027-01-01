@@ -424,6 +424,25 @@ export const store = {
     saveLocal(db);
   },
 
+  async updateAlarm(
+    id: number,
+    patch: { title?: string; description?: string; remind_at?: string; status?: AlarmItem['status'] },
+  ): Promise<void> {
+    if (getRunMode() === 'online' && isCustomBackend()) {
+      // 若连自定义后端，重新创建或保留本地调整
+      await api.snoozeAlarm(id, 30);
+      return;
+    }
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === id);
+    if (!alarm) return;
+    if (patch.title !== undefined) alarm.title = patch.title.trim() || alarm.title;
+    if (patch.description !== undefined) alarm.description = patch.description.trim();
+    if (patch.remind_at !== undefined) alarm.remind_at = patch.remind_at.replace(' ', 'T');
+    if (patch.status !== undefined) alarm.status = patch.status;
+    saveLocal(db);
+  },
+
   async clearAlarms(): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) return;
     const db = loadLocal();
