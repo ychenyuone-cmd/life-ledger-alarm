@@ -1,5 +1,6 @@
 {
-  "webVersion": "v2.1.3",
-  "apkVersion": "2.1.3",
-  "releaseNotes": "v2.1.3 新增坚果云 WebDAV 云端账号同步：支持免费个人账号绑定、3秒防抖自动静默云备份、换机/重装一键云端恢复，国内直连无需代理。"
+  "webVersion": "v2.1.4",
+  "apkVersion": "2.1.4",
+  "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
+  "releaseNotes": "v2.1.4 修复设置页检查更新与下载按钮：改用原生 Intent 调起浏览器与 App 内下载自动拉起系统覆盖安装，修复版本检查 404 问题。"
 }

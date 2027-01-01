@@ -742,6 +742,169 @@ public class NativeAlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL 不能为空");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("无法打开浏览器: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void checkRemoteVersion(PluginCall call) {
+        String urlStr = call.getString("url", "");
+        if (urlStr == null || urlStr.trim().isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("status", 0);
+            ret.put("message", "无效的版本检查地址");
+            call.resolve(ret);
+            return;
+        }
+        bgExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL u = new java.net.URL(urlStr.trim());
+                conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.4");
+                int code = conn.getResponseCode();
+                ret.put("status", code);
+                if (code >= 200 && code < 300) {
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    try (java.io.InputStream is = conn.getInputStream()) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            baos.write(buf, 0, n);
+                        }
+                    }
+                    ret.put("ok", true);
+                    ret.put("body", new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                } else {
+                    ret.put("ok", false);
+                    ret.put("message", "HTTP " + code);
+                }
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("status", 0);
+                ret.put("message", t.getMessage() != null ? t.getMessage() : "网络请求失败");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        String apkUrl = call.getString("url", "");
+        if (apkUrl == null || apkUrl.trim().isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("message", "下载地址为空");
+            call.resolve(ret);
+            return;
+        }
+        bgExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                Context ctx = getContext();
+                java.io.File outFile = new java.io.File(ctx.getCacheDir(), "life-ledger-update.apk");
+                if (outFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                }
+
+                String currentUrl = apkUrl.trim();
+                java.net.HttpURLConnection conn = null;
+                int code = 0;
+                for (int hop = 0; hop < 6; hop++) {
+                    java.net.URL u = new java.net.URL(currentUrl);
+                    conn = (java.net.HttpURLConnection) u.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(45000);
+                    conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.4");
+                    code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) break;
+                        currentUrl = loc;
+                        continue;
+                    }
+                    break;
+                }
+
+                if (conn == null || code < 200 || code >= 300) {
+                    if (conn != null) conn.disconnect();
+                    // 私有仓库直链会返回 404，降级调起系统浏览器打开（已登录 GitHub 的浏览器可直接下载）
+                    try {
+                        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl.trim()));
+                        browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(browserIntent);
+                    } catch (Throwable ignored) {
+                    }
+                    ret.put("ok", false);
+                    ret.put("fallbackBrowser", true);
+                    ret.put("message", "已调起系统浏览器下载（HTTP " + code + "）");
+                    call.resolve(ret);
+                    return;
+                }
+
+                try (java.io.InputStream is = conn.getInputStream();
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                    }
+                    fos.flush();
+                }
+                conn.disconnect();
+
+                if (!outFile.exists() || outFile.length() < 1024 * 100) {
+                    ret.put("ok", false);
+                    ret.put("message", "下载的安装包不完整，请改用浏览器下载");
+                    call.resolve(ret);
+                    return;
+                }
+
+                Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
+                        ctx,
+                        ctx.getPackageName() + ".fileprovider",
+                        outFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                ctx.startActivity(installIntent);
+
+                ret.put("ok", true);
+                ret.put("message", "已下载新版安装包，请在系统弹窗中点击“更新”");
+                call.resolve(ret);
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("message", "下载更新失败：" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
     public void cancelNativeAlarm(PluginCall call) {
         try {
             Integer idObj = call.getInt("id", 1);

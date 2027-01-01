@@ -43,12 +43,15 @@ import {
   type DailyBrief,
 } from './storage';
 import {
+  checkRemoteVersionJson,
   consumePendingAlarmAction,
+  downloadAndInstallApk,
   getAlarmPermissionStatus,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
   getWebDavConfig,
   listAvailableRingtones,
+  openExternalUrl,
   pickAlarmRingtone,
   previewRingtoneItem,
   requestAlarmPermissions,
@@ -74,7 +77,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.3';
+const APP_VERSION = 'v2.1.4';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -391,19 +394,53 @@ export default function App() {
   const checkForAppUpdates = async () => {
     setUpdateState('checking');
     try {
-      const verUrl = Capacitor.isNativePlatform()
-        ? `https://life-ledger-alarm.vercel.app/version.json?t=${Date.now()}`
-        : `/version.json?t=${Date.now()}`;
-      const res = await fetch(verUrl, { cache: 'no-store' });
-      if (!res.ok) throw new Error('无法获取版本信息');
-      const data = (await res.json()) as {
-        webVersion: string;
-        apkVersion: string;
-        apkUrl: string;
-        notes: string;
+      const candidates = Capacitor.isNativePlatform()
+        ? [
+            `https://raw.githubusercontent.com/ychenyuone-cmd/life-ledger-alarm/main/mobile/public/version.json?t=${Date.now()}`,
+            `https://life-ledger-alarm.vercel.app/version.json?t=${Date.now()}`,
+          ]
+        : [`/version.json?t=${Date.now()}`];
+
+      let parsed: {
+        webVersion?: string;
+        apkVersion?: string;
+        apkUrl?: string;
+        notes?: string;
+        releaseNotes?: string;
+      } | null = null;
+      let saw404 = false;
+
+      for (const url of candidates) {
+        const res = await checkRemoteVersionJson(url);
+        if (res.status === 404) saw404 = true;
+        if (res.ok && res.body) {
+          try {
+            parsed = JSON.parse(res.body);
+            if (parsed && (parsed.apkVersion || parsed.webVersion)) break;
+          } catch {
+            // 非 JSON 则继续尝试下一个源
+          }
+        }
+      }
+
+      if (!parsed) {
+        setUpdateState('error');
+        if (saw404) {
+          showToast('仓库目前为私有无法自动检测版本，请直接点下方“下载安卓安装包”');
+        } else {
+          showToast('检查更新失败，请检查网络连接');
+        }
+        return;
+      }
+
+      const normalized = {
+        webVersion: parsed.webVersion || `v${parsed.apkVersion || '2.1.4'}`,
+        apkVersion: parsed.apkVersion || (parsed.webVersion || '2.1.4').replace(/^v/, ''),
+        apkUrl: parsed.apkUrl || APK_DIRECT_URL,
+        notes: parsed.notes || parsed.releaseNotes || '',
       };
-      setRemoteVer(data);
-      const targetVer = Capacitor.isNativePlatform() ? `v${data.apkVersion}` : data.webVersion;
+      setRemoteVer(normalized);
+      const targetVer = Capacitor.isNativePlatform() ? `v${normalized.apkVersion}` : normalized.webVersion;
       if (targetVer && targetVer !== APP_VERSION) {
         setUpdateState('available');
         showToast(`发现新版本 ${targetVer}`);
@@ -417,10 +454,12 @@ export default function App() {
     }
   };
 
-  const applyHotUpdate = () => {
+  const applyHotUpdate = async () => {
+    const targetUrl = remoteVer?.apkUrl || APK_DIRECT_URL;
     if (Capacitor.isNativePlatform()) {
-      showToast('正在打开新版 APK 下载链接（支持直接覆盖安装）');
-      window.open(remoteVer?.apkUrl || APK_DIRECT_URL, '_blank');
+      showToast('正在下载新版安装包，请稍候…');
+      const res = await downloadAndInstallApk(targetUrl);
+      showToast(res.message);
       return;
     }
     showToast('正在获取最新版本并应用…');
@@ -2801,8 +2840,8 @@ export default function App() {
                 </div>
               </div>
               {updateState === 'available' ? (
-                <button className="btn btn-green" style={{ padding: '7px 14px', fontSize: 12.5 }} onClick={applyHotUpdate}>
-                  立即更新
+                <button className="btn btn-green" style={{ padding: '7px 14px', fontSize: 12.5 }} onClick={() => void applyHotUpdate()}>
+                  立即下载安装
                 </button>
               ) : (
                 <button
@@ -2842,7 +2881,7 @@ export default function App() {
               <button
                 className="btn btn-soft"
                 style={{ padding: '6px 12px', fontSize: 12 }}
-                onClick={() => window.open(remoteVer?.apkUrl || APK_DIRECT_URL, '_blank')}
+                onClick={() => void openExternalUrl(remoteVer?.apkUrl || APK_DIRECT_URL)}
               >
                 下载安卓安装包
               </button>

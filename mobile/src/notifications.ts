@@ -70,6 +70,9 @@ interface NativeAlarmPluginInterface {
   getWebDavConfig?(): Promise<WebDavConfig>;
   saveWebDavConfig?(opts: { url: string; username: string; password: string; autoSync: boolean }): Promise<{ ok: boolean; message?: string }>;
   webDavSync?(opts: { mode: 'test' | 'upload' | 'download'; url?: string; username?: string; password?: string; json?: string }): Promise<WebDavSyncResult>;
+  openExternalUrl?(opts: { url: string }): Promise<void>;
+  checkRemoteVersion?(opts: { url: string }): Promise<{ ok: boolean; status: number; body?: string; message?: string }>;
+  downloadAndInstallApk?(opts: { url: string }): Promise<{ ok: boolean; fallbackBrowser?: boolean; message: string }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -280,6 +283,55 @@ export async function runWebDavSync(opts: {
   } catch {
     return { ok: false, message: '云同步调用失败' };
   }
+}
+
+/** 使用手机系统默认浏览器打开外部链接（避免 WebView window.open 失效）。 */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.openExternalUrl) {
+    try {
+      await NativeAlarm.openExternalUrl({ url });
+      return;
+    } catch {
+      // 降级 window.open
+    }
+  }
+  window.open(url, '_blank');
+}
+
+/** 原生层拉取远端版本 JSON（绕过 WebView 跨域）。 */
+export async function checkRemoteVersionJson(
+  url: string,
+): Promise<{ ok: boolean; status: number; body?: string; message?: string }> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.checkRemoteVersion) {
+    try {
+      return await NativeAlarm.checkRemoteVersion({ url });
+    } catch {
+      // 回退 fetch
+    }
+  }
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return { ok: false, status: res.status, message: `HTTP ${res.status}` };
+    return { ok: true, status: res.status, body: await res.text() };
+  } catch {
+    return { ok: false, status: 0, message: '网络连接失败' };
+  }
+}
+
+/** App 内下载新版 APK 并自动拉起系统覆盖安装器（私有仓库 404 时自动调起系统浏览器）。 */
+export async function downloadAndInstallApk(
+  url: string,
+): Promise<{ ok: boolean; fallbackBrowser?: boolean; message: string }> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.downloadAndInstallApk) {
+    try {
+      return await NativeAlarm.downloadAndInstallApk({ url });
+    } catch {
+      await openExternalUrl(url);
+      return { ok: false, fallbackBrowser: true, message: '已打开浏览器下载新版安装包' };
+    }
+  }
+  window.open(url, '_blank');
+  return { ok: true, message: '已打开新版安装包下载' };
 }
 
 /** 获取已写入系统的原生闹钟数量与下一响铃信息（用于展示退出 App 守护状态）。 */
