@@ -1,5 +1,5 @@
 {
-  "webVersion": "v0.9.8",
+  "webVersion": "v0.9.9",
   "apkVersion": "1.9.4",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
   "notes": "升级 1.9.4/v0.9.8：列表自动读取全部系统铃声(闹铃/来电/通知)，支持直接从手机本地文件选择MP3/音频作为闹钟铃声"

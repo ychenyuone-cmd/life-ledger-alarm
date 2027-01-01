@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.8';
+const APP_VERSION = 'v0.9.9';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2644,25 +2644,7 @@ export default function App() {
             <div className="sheet-handle" />
             <div className="row-between" style={{ marginBottom: 10 }}>
               <h3 style={{ margin: 0 }}>选择闹铃铃声</h3>
-              <button
-                className="btn btn-soft"
-                style={{ padding: '5px 10px', fontSize: 11.5 }}
-                onClick={() => {
-                  void stopPreviewRingtone();
-                  void pickAlarmRingtone().then((res) => {
-                    if (res) {
-                      setRingtoneName(res.name || '自定义音频');
-                      setRingtoneUri(res.uri || '');
-                      setShowRingtoneModal(false);
-                      showToast(`已设为：${res.name}`);
-                    } else {
-                      showToast('请更新至 1.9.4 安装包，或直接在下方列表选择');
-                    }
-                  });
-                }}
-              >
-                选本地音乐
-              </button>
+              <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>点击即可试听</span>
             </div>
             {!ringtoneHasNative && (
               <div
@@ -2675,10 +2657,10 @@ export default function App() {
                   marginBottom: 8,
                 }}
               >
-                提示：安装最新 1.9.1 安卓安装包后，此处会自动读取手机全部系统闹铃声。
+                提示：安装最新 1.9.4 安卓安装包后，此处会自动读取手机全部系统闹铃声。
               </div>
             )}
-            <div style={{ maxHeight: '46vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ maxHeight: '44vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {ringtoneList.map((item) => {
                 const active = item.name === ringtoneName && item.uri === ringtoneUri;
                 return (
@@ -2705,6 +2687,24 @@ export default function App() {
               })}
             </div>
             <div className="btn-row" style={{ marginTop: 12 }}>
+              <button
+                className="btn btn-soft"
+                onClick={() => {
+                  void stopPreviewRingtone();
+                  setShowRingtoneModal(false);
+                  void pickAlarmRingtone().then((res) => {
+                    if (res) {
+                      setRingtoneName(res.name || '自定义音频');
+                      setRingtoneUri(res.uri || '');
+                      showToast(`已设为本地音乐：${res.name}`);
+                    } else {
+                      showToast('未选择本地音乐（如需使用本地 MP3 请安装 1.9.4 安装包）');
+                    }
+                  });
+                }}
+              >
+                📁 选本地音乐
+              </button>
               <button
                 className="btn btn-primary"
                 style={{ flex: 1 }}
