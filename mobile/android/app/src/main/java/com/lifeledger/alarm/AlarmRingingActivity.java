@@ -214,11 +214,43 @@ public class AlarmRingingActivity extends Activity {
         snoozeBtn.setLayoutParams(snoozeLp);
         snoozeBtn.setOnClickListener(v -> {
             stopAlarm();
-            scheduleSnooze10Min();
+            scheduleSnoozeMinutes(10);
             savePendingAction("snooze", 10);
             finish();
         });
         root.addView(snoozeBtn);
+
+        // 2b. 更长延迟快捷按钮行（+30分 / +1小时 / +2小时）
+        LinearLayout snoozeRow = new LinearLayout(this);
+        snoozeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        rowLp.topMargin = (int) (8 * d);
+        snoozeRow.setLayoutParams(rowLp);
+
+        int[] quickMins = new int[]{30, 60, 120};
+        String[] quickLabels = new String[]{"+30分钟", "+1小时", "+2小时"};
+        for (int i = 0; i < quickMins.length; i++) {
+            final int mins = quickMins[i];
+            Button qBtn = new Button(this);
+            qBtn.setText(quickLabels[i]);
+            qBtn.setTextColor(Color.parseColor("#FDBA74"));
+            qBtn.setBackground(roundedBg("#1E293B", 20));
+            qBtn.setTextSize(13f);
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(0, (int) (42 * d), 1f);
+            if (i > 0) qLp.leftMargin = (int) (8 * d);
+            qBtn.setLayoutParams(qLp);
+            qBtn.setOnClickListener(v -> {
+                stopAlarm();
+                scheduleSnoozeMinutes(mins);
+                savePendingAction("snooze", mins);
+                finish();
+            });
+            snoozeRow.addView(qBtn);
+        }
+        root.addView(snoozeRow);
 
         // 3. 不接受，换新任务
         Button declineBtn = new Button(this);
@@ -243,9 +275,9 @@ public class AlarmRingingActivity extends Activity {
         setContentView(root);
     }
 
-    private void scheduleSnooze10Min() {
+    private void scheduleSnoozeMinutes(int minutes) {
         try {
-            long nextMs = System.currentTimeMillis() + 10 * 60 * 1000L;
+            long nextMs = System.currentTimeMillis() + minutes * 60 * 1000L;
             AlarmStore.scheduleAndSave(this, alarmId, alarmTitle, nextMs);
         } catch (Throwable ignored) {
         }

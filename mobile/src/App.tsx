@@ -70,7 +70,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.0';
+const APP_VERSION = 'v2.1.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2712,7 +2712,7 @@ export default function App() {
 
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>默认推迟时间</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
-              {[5, 10, 15, 30].map((m) => (
+              {[5, 10, 15, 30, 60, 120].map((m) => (
                 <button
                   key={m}
                   className={`chip ${defaultSnooze === m ? 'selected' : ''}`}
@@ -2720,10 +2720,10 @@ export default function App() {
                     setDefaultSnooze(m);
                     setAlarmSnooze(m);
                     localStorage.setItem('lifeledger_default_snooze', String(m));
-                    showToast(`默认推迟已设为 ${m} 分钟`);
+                    showToast(`默认推迟已设为 ${m >= 60 ? `${m / 60} 小时` : `${m} 分钟`}`);
                   }}
                 >
-                  {m} 分钟
+                  {m >= 60 ? `${m / 60} 小时` : `${m} 分钟`}
                 </button>
               ))}
             </div>
@@ -3132,16 +3132,29 @@ export default function App() {
             </button>
 
             <div className="chip-group" style={{ justifyContent: 'center', marginTop: 0, marginBottom: 2 }}>
-              {[5, 10, 15, 30].map((m) => (
+              {[10, 15, 30, 60, 120].map((m) => (
                 <button
                   key={m}
                   className="chip"
                   style={{ fontSize: 12, padding: '5px 10px' }}
                   onClick={() => handleSnoozeChoice(m)}
                 >
-                  +{m}分
+                  +{m >= 60 ? `${m / 60}小时` : `${m}分`}
                 </button>
               ))}
+              <button
+                className="chip"
+                style={{ fontSize: 12, padding: '5px 10px' }}
+                onClick={() => {
+                  const raw = window.prompt('输入要延迟的分钟数（例如 45 或 90）：', '45');
+                  const num = Number(raw);
+                  if (raw && !Number.isNaN(num) && num > 0) {
+                    handleSnoozeChoice(Math.round(num));
+                  }
+                }}
+              >
+                自定义
+              </button>
             </div>
 
             <button
@@ -4253,13 +4266,13 @@ export default function App() {
             </div>
             <div className="row-between" style={{ marginTop: 10 }}>
               <div className="chip-group" style={{ marginTop: 0 }}>
-                {[5, 10, 30].map((m) => (
+                {[10, 30, 60, 120].map((m) => (
                   <button
                     key={m}
                     className={`chip ${alarmSnooze === m ? 'selected' : ''}`}
                     onClick={() => setAlarmSnooze(m)}
                   >
-                    推迟{m}m
+                    推迟{m >= 60 ? `${m / 60}h` : `${m}m`}
                   </button>
                 ))}
               </div>
