@@ -17,6 +17,13 @@ export type RingtoneSettings = {
   vibrate: boolean;
 };
 
+export type ScheduledAlarmGuardInfo = {
+  count: number;
+  nextTitle?: string;
+  nextTriggerAtMs?: number;
+  exact?: boolean;
+};
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
@@ -25,6 +32,7 @@ interface NativeAlarmPluginInterface {
   getRingtoneSettings?(): Promise<RingtoneSettings>;
   pickAlarmRingtone?(): Promise<{ uri: string; name: string }>;
   setAlarmVibrate?(opts: { enabled: boolean }): Promise<{ vibrate: boolean }>;
+  getScheduledAlarmsInfo?(): Promise<ScheduledAlarmGuardInfo>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -131,6 +139,19 @@ export async function setupNativeNotifications(
       void onAction(event.actionId, alarmId);
     }
   });
+}
+
+/** 获取已写入系统的原生闹钟数量与下一响铃信息（用于展示退出 App 守护状态）。 */
+export async function getScheduledAlarmsInfo(): Promise<ScheduledAlarmGuardInfo> {
+  if (!Capacitor.isNativePlatform()) return { count: 0 };
+  try {
+    if (NativeAlarm.getScheduledAlarmsInfo) {
+      return await NativeAlarm.getScheduledAlarmsInfo();
+    }
+  } catch {
+    // 兼容旧壳
+  }
+  return { count: 0 };
 }
 
 /** 读取当前闹钟铃声与震动配置。 */

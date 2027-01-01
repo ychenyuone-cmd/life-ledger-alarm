@@ -40,6 +40,7 @@ import {
 import {
   getAlarmPermissionStatus,
   getRingtoneSettings,
+  getScheduledAlarmsInfo,
   pickAlarmRingtone,
   requestAlarmPermissions,
   requestOrOpenAlarmPermission,
@@ -51,6 +52,7 @@ import {
   syncNativeAlarms,
   type AlarmPermissionKey,
   type AlarmPermissionStatus,
+  type ScheduledAlarmGuardInfo,
 } from './notifications';
 
 const COMMON_GROCERIES = ['羊腿肉', '牛腩', '土豆', '番茄', '大葱', '大白菜', '洋葱', '青椒', '鸡蛋', '黄瓜', '莜面'];
@@ -58,7 +60,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.7';
+const APP_VERSION = 'v0.8.8';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -108,6 +110,7 @@ export default function App() {
   const [permStatus, setPermStatus] = useState<AlarmPermissionStatus | null>(null);
   const [ringtoneName, setRingtoneName] = useState('系统默认闹钟铃声');
   const [ringtoneVibrate, setRingtoneVibrate] = useState(true);
+  const [guardInfo, setGuardInfo] = useState<ScheduledAlarmGuardInfo>({ count: 0 });
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
   const [remoteVer, setRemoteVer] = useState<{
     webVersion: string;
@@ -182,10 +185,15 @@ export default function App() {
   const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
 
   const refreshPermissions = useCallback(async () => {
-    const [st, rt] = await Promise.all([getAlarmPermissionStatus(), getRingtoneSettings()]);
+    const [st, rt, guard] = await Promise.all([
+      getAlarmPermissionStatus(),
+      getRingtoneSettings(),
+      getScheduledAlarmsInfo(),
+    ]);
     setPermStatus(st);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
     setRingtoneVibrate(rt.vibrate);
+    setGuardInfo(guard);
   }, []);
 
   useEffect(() => {
@@ -303,7 +311,9 @@ export default function App() {
       setProfActivity(profData.activity_level ?? 'moderate');
       setProfDietaryNotes(profData.dietary_notes ?? '');
       setErrorMsg('');
-      void syncNativeAlarms(alarmData);
+      void syncNativeAlarms(alarmData).then(() => {
+        void getScheduledAlarmsInfo().then(setGuardInfo);
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '无法连接后端服务');
     }
@@ -1722,13 +1732,32 @@ export default function App() {
                 className="btn btn-orange"
                 style={{ padding: '7px 12px', fontSize: 12 }}
                 onClick={() =>
-                  void scheduleTestAlarm5Sec().then((ok) =>
-                    showToast(ok ? '已设 5 秒后测试闹铃，可立即锁屏测试' : '请先开启下方通知权限'),
-                  )
+                  void scheduleTestAlarm5Sec().then((ok) => {
+                    void getScheduledAlarmsInfo().then(setGuardInfo);
+                    showToast(ok ? '已设 5 秒后测试闹铃，可立即锁屏或退出 App 测试' : '请先开启下方通知权限');
+                  })
                 }
               >
                 测 5 秒响铃
               </button>
+            </div>
+
+            <div
+              style={{
+                background: 'var(--green-soft)',
+                border: '1px solid rgba(5, 150, 105, 0.25)',
+                borderRadius: 12,
+                padding: '8px 10px',
+                fontSize: 12,
+                marginBottom: 10,
+                color: 'var(--green)',
+                lineHeight: 1.45,
+              }}
+            >
+              🛡️ <strong>系统级闹钟守护：</strong>
+              {guardInfo.count > 0 && guardInfo.nextTriggerAtMs
+                ? `已写入系统 ${guardInfo.count} 个闹铃（下一响铃 ${new Date(guardInfo.nextTriggerAtMs).toTimeString().slice(0, 5)} · ${guardInfo.nextTitle || '日程'}），划掉退出 App、锁屏或重启手机均会准时响铃，状态栏将显示 ⏰ 图标。`
+                : '当前暂无待响日程，新建/安排日程后会自动写入系统 AlarmManager 并显示状态栏 ⏰ 图标。'}
             </div>
 
             {(

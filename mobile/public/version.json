@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.8.7",
-  "apkVersion": "1.8.0",
+  "webVersion": "v0.8.8",
+  "apkVersion": "1.9.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "完善子任务流转逻辑：接受则为当前任务子任务，不接受则自动转为独立新任务"
+  "notes": "升级 1.9.0 闹钟持久化守护引擎：支持退出 App/锁屏/重启自动恢复闹钟，并在通知栏显示下一闹铃守护图标"
 }

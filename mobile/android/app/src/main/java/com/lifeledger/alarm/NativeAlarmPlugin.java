@@ -245,6 +245,26 @@ public class NativeAlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getScheduledAlarmsInfo(PluginCall call) {
+        try {
+            java.util.List<AlarmStore.SavedAlarm> active = AlarmStore.getActiveAlarms(getContext());
+            JSObject ret = new JSObject();
+            ret.put("count", active.size());
+            if (!active.isEmpty()) {
+                AlarmStore.SavedAlarm next = active.get(0);
+                ret.put("nextTitle", next.title);
+                ret.put("nextTriggerAtMs", next.triggerAtMs);
+                ret.put("exact", next.exact);
+            }
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("count", 0);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
     public void scheduleNativeAlarm(PluginCall call) {
         try {
             Integer idObj = call.getInt("id", 1);
@@ -253,49 +273,7 @@ public class NativeAlarmPlugin extends Plugin {
             Long triggerObj = call.getLong("triggerAtMs", System.currentTimeMillis() + 5000L);
             long triggerAtMs = triggerObj != null ? triggerObj : (System.currentTimeMillis() + 5000L);
 
-            Context ctx = getContext();
-            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) {
-                call.reject("AlarmManager unavailable");
-                return;
-            }
-
-            Intent intent = new Intent(ctx, AlarmReceiver.class);
-            intent.putExtra("alarm_id", id);
-            intent.putExtra("alarm_title", title);
-
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, id, intent, pendingFlags());
-
-            Intent showIntent = new Intent(ctx, MainActivity.class);
-            PendingIntent showPi = PendingIntent.getActivity(ctx, id, showIntent, pendingFlags());
-
-            boolean canExact = true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                canExact = am.canScheduleExactAlarms();
-            }
-
-            boolean usedExact = false;
-            if (canExact) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
-                        am.setAlarmClock(info, pi);
-                    } else {
-                        am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-                    }
-                    usedExact = true;
-                } catch (SecurityException se) {
-                    usedExact = false;
-                }
-            }
-
-            if (!usedExact) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-                } else {
-                    am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-                }
-            }
+            boolean usedExact = AlarmStore.scheduleAndSave(getContext(), id, title, triggerAtMs);
 
             JSObject ret = new JSObject();
             ret.put("scheduled", true);
@@ -311,13 +289,7 @@ public class NativeAlarmPlugin extends Plugin {
         try {
             Integer idObj = call.getInt("id", 1);
             int id = idObj != null ? idObj : 1;
-            Context ctx = getContext();
-            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) {
-                Intent intent = new Intent(ctx, AlarmReceiver.class);
-                PendingIntent pi = PendingIntent.getBroadcast(ctx, id, intent, pendingFlags());
-                am.cancel(pi);
-            }
+            AlarmStore.cancelAndRemove(getContext(), id);
             call.resolve();
         } catch (Throwable t) {
             call.resolve();

@@ -29,6 +29,14 @@ public class AlarmSoundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "STOP_ALARM".equals(intent.getAction())) {
+            stopSoundAndVibrate();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                @SuppressWarnings("deprecation")
+                boolean remove = true;
+                stopForeground(remove);
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -37,6 +45,7 @@ public class AlarmSoundService extends Service {
         String title = intent != null ? intent.getStringExtra("alarm_title") : "小满生活日程闹铃";
         if (title == null) title = "小满生活日程闹铃";
 
+        AlarmStore.cancelAndRemove(this, alarmId);
         createForegroundNotification(alarmId, title);
         startSoundAndVibrate();
         return START_NOT_STICKY;
