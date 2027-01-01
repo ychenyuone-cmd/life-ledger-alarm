@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Apple,
   BellRing,
@@ -69,7 +70,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v1.0.2';
+const APP_VERSION = 'v1.0.3';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -462,6 +463,9 @@ export default function App() {
   }, [refreshAll]);
 
   useEffect(() => {
+    // 原生 Android 端由 AlarmManager + AlarmRingingActivity 全权接管响铃，禁止前端轮询再弹第二层响铃框导致要点两次才能取消
+    if (Capacitor.isNativePlatform()) return;
+
     const checkDue = () => {
       const nowMs = Date.now();
       const due = alarms.find(
@@ -1338,16 +1342,7 @@ export default function App() {
             <div className="timeline-wrapper">
               {(() => {
                 const nowMs = Date.now();
-                const focusAlarm =
-                  activeAlarms.find((a) => {
-                    const s = new Date(a.remind_at).getTime();
-                    const e = a.end_at ? new Date(a.end_at).getTime() : s + 30 * 60000;
-                    return nowMs >= s && nowMs <= e;
-                  }) || activeAlarms[0];
-                const timelineAlarms =
-                  activeAlarms.length > 1 && focusAlarm
-                    ? activeAlarms.filter((a) => a.id !== focusAlarm.id)
-                    : activeAlarms;
+                const timelineAlarms = activeAlarms;
 
                 const getSceneLabel = (a: AlarmItem, base: { label: string; cls: string }) => {
                   if (/起床|睡觉|午休|休息/.test(a.title)) return { label: '☀️ 起居作息', cls: 'tag-general' };
@@ -1384,7 +1379,8 @@ export default function App() {
                           {endTimeStr ? ` - ${endTimeStr}` : ''}
                         </span>
                         {isNowFocus && <span>· 进行中</span>}
-                        {!isNowFocus && isOverdue && <span>· 已到点</span>}
+                        {!isNowFocus && alarm.status === 'snoozed' && <span>· 已延迟</span>}
+                        {!isNowFocus && alarm.status !== 'snoozed' && isOverdue && <span>· 已到点</span>}
                       </div>
 
                       <div className="tl-center-card-wrap">

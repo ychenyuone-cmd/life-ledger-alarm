@@ -181,9 +181,11 @@ public class AlarmStore {
                 NotificationChannel ch = new NotificationChannel(
                         GUARD_CHANNEL_ID,
                         "闹铃守护状态",
-                        NotificationManager.IMPORTANCE_LOW
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
-                ch.setDescription("显示下一次小满生活闹铃时间，退出 App 仍可准时响铃");
+                ch.setDescription("在状态栏显示 ⏰ 闹铃图标与下次响铃时间，退出 App 仍有效");
+                ch.setSound(null, null);
+                ch.enableVibration(false);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }

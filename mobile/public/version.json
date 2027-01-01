@@ -1,6 +1,6 @@
 {
-  "webVersion": "v1.0.2",
-  "apkVersion": "2.0.0",
+  "webVersion": "v1.0.3",
+  "apkVersion": "2.0.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v1.0.2：彻底隔离各Tab独立页面(健康与账本不再混入日程卡)，并完成5轮视觉与模块精细美化"
+  "notes": "修复 2.0.1/v1.0.3：消除原生与Web双层响铃(点一次即取消)、时间轴完整展示已延迟日程与状态标识、提高守护通道优先级显示状态栏⏰图标"
 }

@@ -73,18 +73,10 @@ public class AlarmReceiver extends BroadcastReceiver {
                         NotificationManager.IMPORTANCE_HIGH
                 );
                 ch.setDescription("日程到点持续闹铃通道");
-                ch.enableVibration(true);
+                ch.enableVibration(false);
+                // 声音与震动统一由 AlarmSoundService 控制，避免通知自身再叠加响一次
+                ch.setSound(null, null);
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                if (alarmUri != null) {
-                    ch.setSound(
-                            alarmUri,
-                            new AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                    );
-                }
                 nm.createNotificationChannel(ch);
             }
 
