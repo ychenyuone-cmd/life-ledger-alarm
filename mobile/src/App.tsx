@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.2';
+const APP_VERSION = 'v0.9.3';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -1102,6 +1102,12 @@ export default function App() {
             const isRunning = nowMs >= sMs && nowMs <= eMs;
             const isLate = nowMs > eMs;
             const diffMin = Math.max(1, Math.round((sMs - nowMs) / 60000));
+            const countdownLabel =
+              diffMin >= 1440
+                ? `${Math.floor(diffMin / 1440)}天后`
+                : diffMin >= 60
+                  ? `${Math.floor(diffMin / 60)}小时${diffMin % 60 > 0 ? `${diffMin % 60}分` : ''}后`
+                  : `${diffMin}分钟后`;
             return (
               <div className={`focus-now-card ${isLate ? 'overdue' : ''}`}>
                 <div className="row-between" style={{ marginBottom: 6 }}>
@@ -1115,8 +1121,8 @@ export default function App() {
                     {isRunning
                       ? '🎯 当前任务重点提醒 · 正在进行'
                       : isLate
-                        ? '⏰ 当前任务重点提醒 · 已到点待处理'
-                        : `⏭ 即将开始 · 还有 ${diffMin} 分钟`}
+                        ? '⏰ 当前任务 · 已到点待处理'
+                        : `⏭ 即将开始 · ${countdownLabel}`}
                   </span>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
                     {focusAlarm.remind_at.slice(11, 16)}
@@ -1156,169 +1162,193 @@ export default function App() {
             </div>
           ) : (
             <div className="timeline-wrapper">
-              {activeAlarms.map((alarm, idx) => {
-                const isOverdue = new Date(alarm.remind_at).getTime() <= Date.now();
-                const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
-                const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
-                const endTimeStr = alarm.end_at ? alarm.end_at.slice(11, 16) : '';
-                const datePart = alarm.remind_at.slice(0, 10);
-                const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-                  .toISOString()
-                  .slice(0, 10);
-                const dayLabel = datePart === todayIso ? '今天' : datePart.slice(5);
-                const startMs = new Date(alarm.remind_at).getTime();
-                const endMs = alarm.end_at ? new Date(alarm.end_at).getTime() : startMs + 30 * 60000;
+              {(() => {
                 const nowMs = Date.now();
-                const isNowFocus = nowMs >= startMs && nowMs <= endMs;
-                return (
-                  <div key={alarm.id} className="tl-center-item">
-                    {idx > 0 && <div className="tl-center-stem" />}
-                    <div className={`tl-center-pill ${isNowFocus ? 'now' : isOverdue ? 'overdue' : ''}`}>
-                      <span>{alarm.remind_enabled === false ? '🔕' : '⏰'}</span>
-                      <span>
-                        {timelineFilter === 'all' ? `${dayLabel} ` : ''}
-                        {timeStr}
-                        {endTimeStr ? ` - ${endTimeStr}` : ''}
-                      </span>
-                      {isNowFocus && <span>· 进行中</span>}
-                      {!isNowFocus && isOverdue && <span>· 已到点</span>}
-                    </div>
+                const focusAlarm =
+                  activeAlarms.find((a) => {
+                    const s = new Date(a.remind_at).getTime();
+                    const e = a.end_at ? new Date(a.end_at).getTime() : s + 30 * 60000;
+                    return nowMs >= s && nowMs <= e;
+                  }) || activeAlarms[0];
+                const timelineAlarms =
+                  activeAlarms.length > 1 && focusAlarm
+                    ? activeAlarms.filter((a) => a.id !== focusAlarm.id)
+                    : activeAlarms;
 
-                    <div className="tl-center-card-wrap">
-                      <div
-                        className={`timeline-card ${isNowFocus ? 'now-focus' : isOverdue ? 'overdue' : ''}`}
-                        style={{ padding: '12px 14px' }}
-                      >
-                        <div className="row-between" style={{ alignItems: 'flex-start' }}>
-                          <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => openAdjustModal(alarm)}>
-                            <div className="row-between" style={{ marginBottom: 4 }}>
-                              <span className={`scene-tag ${scene.cls}`} style={{ padding: '2px 8px', fontSize: 10.5 }}>
-                                {scene.label}
-                              </span>
-                              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                                点击卡片调时间/加子任务
-                              </span>
-                            </div>
-                            <div style={{ fontSize: 15.5, fontWeight: 700, lineHeight: 1.35 }}>
-                              {alarm.title}
-                            </div>
-                            {alarm.description ? (
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: 'var(--muted)',
-                                  marginTop: 3,
-                                  lineHeight: 1.4,
-                                  display: '-webkit-box',
-                                  WebkitLineClamp: 2,
-                                  WebkitBoxOrient: 'vertical',
-                                  overflow: 'hidden',
-                                }}
-                              >
-                                {alarm.description}
+                const getSceneLabel = (a: AlarmItem, base: { label: string; cls: string }) => {
+                  if (/起床|睡觉|午休|休息/.test(a.title)) return { label: '☀️ 起居作息', cls: 'tag-general' };
+                  if (/打扫|洗衣|整理|卫生/.test(a.title)) return { label: '🧹 家务打理', cls: 'tag-general' };
+                  if (/跑单|代销|特产|发货/.test(a.title)) return { label: '🛵 跑单与副业', cls: 'tag-bill' };
+                  if (a.task_type === 'grocery') return { label: '🥬 买菜采购', cls: base.cls };
+                  if (a.task_type === 'meal') return { label: '🍽️ 膳食安排', cls: base.cls };
+                  if (a.task_type === 'bill') return { label: '💰 收支账单', cls: base.cls };
+                  return { label: '📌 日常事项', cls: base.cls };
+                };
+
+                return timelineAlarms.map((alarm, idx) => {
+                  const isOverdue = new Date(alarm.remind_at).getTime() <= Date.now();
+                  const baseScene = SCENE_META[alarm.task_type] || SCENE_META.general;
+                  const scene = getSceneLabel(alarm, baseScene);
+                  const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
+                  const endTimeStr = alarm.end_at ? alarm.end_at.slice(11, 16) : '';
+                  const datePart = alarm.remind_at.slice(0, 10);
+                  const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, 10);
+                  const dayLabel = datePart === todayIso ? '今天' : datePart.slice(5);
+                  const startMs = new Date(alarm.remind_at).getTime();
+                  const endMs = alarm.end_at ? new Date(alarm.end_at).getTime() : startMs + 30 * 60000;
+                  const isNowFocus = nowMs >= startMs && nowMs <= endMs;
+                  return (
+                    <div key={alarm.id} className="tl-center-item">
+                      {idx > 0 && <div className="tl-center-stem" />}
+                      <div className={`tl-center-pill ${isNowFocus ? 'now' : isOverdue ? 'overdue' : ''}`}>
+                        <span>{alarm.remind_enabled === false ? '🔕' : '⏰'}</span>
+                        <span>
+                          {timelineFilter === 'all' ? `${dayLabel} ` : ''}
+                          {timeStr}
+                          {endTimeStr ? ` - ${endTimeStr}` : ''}
+                        </span>
+                        {isNowFocus && <span>· 进行中</span>}
+                        {!isNowFocus && isOverdue && <span>· 已到点</span>}
+                      </div>
+
+                      <div className="tl-center-card-wrap">
+                        <div
+                          className={`timeline-card ${isNowFocus ? 'now-focus' : isOverdue ? 'overdue' : ''}`}
+                          style={{ padding: '12px 14px' }}
+                        >
+                          <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                            <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => openAdjustModal(alarm)}>
+                              <div className="row-between" style={{ marginBottom: 4 }}>
+                                <span className={`scene-tag ${scene.cls}`} style={{ padding: '2px 8px', fontSize: 10.5 }}>
+                                  {scene.label}
+                                </span>
+                                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                  {alarm.remind_enabled === false ? '🔕 静音' : '🔔 闹铃'}
+                                </span>
                               </div>
-                            ) : null}
+                              <div style={{ fontSize: 15.5, fontWeight: 700, lineHeight: 1.35 }}>
+                                {alarm.title}
+                              </div>
+                              {alarm.description ? (
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: 'var(--muted)',
+                                    marginTop: 3,
+                                    lineHeight: 1.4,
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  {alarm.description}
+                                </div>
+                              ) : null}
+                            </div>
                           </div>
-                        </div>
 
-                        {alarm.subtasks && alarm.subtasks.length > 0 && (
-                          <div
-                            style={{
-                              marginTop: 8,
-                              padding: '7px 10px',
-                              borderRadius: 11,
-                              background: 'var(--surface-soft)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 5,
-                            }}
-                          >
-                            {alarm.subtasks.map((st) => (
-                              <div
-                                key={st.id}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 8,
-                                }}
-                              >
-                                <label
+                          {alarm.subtasks && alarm.subtasks.length > 0 && (
+                            <div
+                              style={{
+                                marginTop: 8,
+                                padding: '7px 10px',
+                                borderRadius: 11,
+                                background: 'var(--surface-soft)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 5,
+                              }}
+                            >
+                              {alarm.subtasks.map((st) => (
+                                <div
+                                  key={st.id}
                                   style={{
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: 7,
-                                    fontSize: 12,
-                                    cursor: 'pointer',
-                                    flex: 1,
-                                    textDecoration: st.done ? 'line-through' : 'none',
-                                    color: st.done ? 'var(--muted)' : 'var(--text)',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
                                   }}
                                 >
-                                  <input
-                                    type="checkbox"
-                                    checked={st.done}
-                                    onChange={() => void store.toggleSubtask(alarm.id, st.id).then(refreshAll)}
-                                  />
-                                  <span>{st.title}</span>
-                                </label>
-                                {!st.done && (
-                                  <button
-                                    className="btn btn-soft"
-                                    style={{ padding: '2px 7px', fontSize: 10 }}
-                                    onClick={() => {
-                                      const slotStart = (alarm.remind_at || '').slice(0, 16);
-                                      const slotEnd = (alarm.end_at || '').slice(0, 16);
-                                      void store.removeSubtask(alarm.id, st.id).then(() => {
-                                        if (slotStart) setAlarmTime(slotStart);
-                                        if (slotEnd) setAlarmEndTime(slotEnd);
-                                        setAlarmTitle(st.title);
-                                        setShowAddAlarm(true);
-                                        showToast(`已将子任务「${st.title}」转为新任务`);
-                                        void refreshAll();
-                                      });
+                                  <label
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 7,
+                                      fontSize: 12,
+                                      cursor: 'pointer',
+                                      flex: 1,
+                                      textDecoration: st.done ? 'line-through' : 'none',
+                                      color: st.done ? 'var(--muted)' : 'var(--text)',
                                     }}
                                   >
-                                    转新任务
-                                  </button>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                                    <input
+                                      type="checkbox"
+                                      checked={st.done}
+                                      onChange={() => void store.toggleSubtask(alarm.id, st.id).then(refreshAll)}
+                                    />
+                                    <span>{st.title}</span>
+                                  </label>
+                                  {!st.done && (
+                                    <button
+                                      className="btn btn-soft"
+                                      style={{ padding: '2px 7px', fontSize: 10 }}
+                                      onClick={() => {
+                                        const slotStart = (alarm.remind_at || '').slice(0, 16);
+                                        const slotEnd = (alarm.end_at || '').slice(0, 16);
+                                        void store.removeSubtask(alarm.id, st.id).then(() => {
+                                          if (slotStart) setAlarmTime(slotStart);
+                                          if (slotEnd) setAlarmEndTime(slotEnd);
+                                          setAlarmTitle(st.title);
+                                          setShowAddAlarm(true);
+                                          showToast(`已将子任务「${st.title}」转为新任务`);
+                                          void refreshAll();
+                                        });
+                                      }}
+                                    >
+                                      转新任务
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
-                        <div className="btn-row" style={{ marginTop: 10, gap: 6 }}>
-                          <button
-                            className={`btn ${
-                              alarm.task_type === 'meal'
-                                ? 'btn-orange'
-                                : alarm.task_type === 'grocery'
-                                  ? 'btn-green'
-                                  : 'btn-primary'
-                            }`}
-                            style={{ flex: 1, padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
-                            onClick={() => openSmartComplete(alarm)}
-                          >
-                            <CheckCircle2 size={14} />
-                            {alarm.task_type === 'grocery'
-                              ? '去买菜核对'
-                              : alarm.task_type === 'meal'
-                                ? '选菜看做法'
-                                : '完成'}
-                          </button>
-                          <button
-                            className="btn btn-soft"
-                            style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
-                            onClick={() => openAdjustModal(alarm)}
-                          >
-                            调整 / 不接受
-                          </button>
+                          <div className="btn-row" style={{ marginTop: 10, gap: 6 }}>
+                            <button
+                              className={`btn ${
+                                alarm.task_type === 'meal'
+                                  ? 'btn-orange'
+                                  : alarm.task_type === 'grocery'
+                                    ? 'btn-green'
+                                    : 'btn-primary'
+                              }`}
+                              style={{ flex: 1, padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
+                              onClick={() => openSmartComplete(alarm)}
+                            >
+                              <CheckCircle2 size={14} />
+                              {alarm.task_type === 'grocery'
+                                ? '去买菜核对'
+                                : alarm.task_type === 'meal'
+                                  ? '选菜看做法'
+                                  : '完成'}
+                            </button>
+                            <button
+                              className="btn btn-soft"
+                              style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
+                              onClick={() => openAdjustModal(alarm)}
+                            >
+                              调整 / 不接受
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
 
               {finishedAlarms.length > 0 && (
                 <div>
