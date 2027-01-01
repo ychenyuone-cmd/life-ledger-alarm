@@ -119,37 +119,7 @@ public class AlarmRingingActivity extends Activity {
     }
 
     private void startAlarmSoundAndVibration() {
-        try {
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (alarmUri == null) {
-                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            }
-            mediaPlayer = new MediaPlayer();
-            mediaPlayer.setDataSource(this, alarmUri);
-            mediaPlayer.setAudioAttributes(
-                    new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-            );
-            mediaPlayer.setLooping(true);
-            mediaPlayer.prepare();
-            mediaPlayer.start();
-        } catch (Exception ignored) {
-        }
-
-        try {
-            vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) {
-                long[] pattern = {0, 600, 400};
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
-                } else {
-                    vibrator.vibrate(pattern, 0);
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        // 声音与震动由 AlarmSoundService 统一管理播放，避免重复播放
     }
 
     private void scheduleSnooze10Min() {
@@ -173,16 +143,14 @@ public class AlarmRingingActivity extends Activity {
     }
 
     private void stopAlarm() {
-        if (mediaPlayer != null) {
-            try {
-                mediaPlayer.stop();
-                mediaPlayer.release();
-            } catch (Exception ignored) {
-            }
-            mediaPlayer = null;
-        }
-        if (vibrator != null) {
-            vibrator.cancel();
+        Intent stopIntent = new Intent(this, AlarmSoundService.class);
+        stopIntent.setAction("STOP_ALARM");
+        startService(stopIntent);
+
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.cancel(alarmId + 20000);
         }
     }
 

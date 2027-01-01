@@ -48,6 +48,12 @@
             android:exported="false" />
 
         <service
+            android:name=".AlarmSoundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
             android:name=".PaymentNotificationService"
             android:label="小满生活自动记账监听"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
@@ -66,5 +72,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 </manifest>
