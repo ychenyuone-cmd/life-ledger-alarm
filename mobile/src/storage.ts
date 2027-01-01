@@ -1487,7 +1487,7 @@ export const store = {
     const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
     // 0. 仅在「前期·在线智能」模式且已配置 API Key 时调用 DeepSeek Agent
-    if (getRunMode() === 'online_ai' && Capacitor.isNativePlatform()) {
+    if (getRunMode() === 'online_ai') {
       try {
         const llmCfg = await getLlmConfig();
         if (llmCfg.apiKey) {
@@ -1908,7 +1908,7 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
   const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
   // 1. 仅在「前期·在线智能」模式尝试 DeepSeek / 大模型 Agent（同时带入已沉淀习惯库）
-  if (getRunMode() === 'online_ai' && Capacitor.isNativePlatform()) {
+  if (getRunMode() === 'online_ai') {
     try {
       const llmCfg = await getLlmConfig();
       if (llmCfg.apiKey) {

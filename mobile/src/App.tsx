@@ -90,7 +90,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.3.0';
+const APP_VERSION = 'v2.3.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -292,6 +292,69 @@ export default function App() {
   const [llmBusy, setLlmBusy] = useState(false);
   const [pendingAiProposal, setPendingAiProposal] = useState<AiProposal | null>(null);
   const [aiThinking, setAiThinking] = useState(false);
+  const [showAgentChat, setShowAgentChat] = useState(false);
+  const [agentInput, setAgentInput] = useState('');
+  const [agentMessages, setAgentMessages] = useState<
+    Array<{ id: string; role: 'user' | 'assistant' | 'system'; text: string; source?: 'deepseek' | 'local'; time: string }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('lifeledger_agent_chat_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const agentChatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('lifeledger_agent_chat_v1', JSON.stringify(agentMessages.slice(-40)));
+    } catch {
+      // ignore
+    }
+    if (showAgentChat) {
+      window.setTimeout(() => agentChatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    }
+  }, [agentMessages, showAgentChat]);
+
+  const sendAgentMessage = async (customText?: string) => {
+    const raw = (customText ?? agentInput).trim();
+    if (!raw || aiThinking) return;
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    const userMsg = { id: `u_${Date.now()}`, role: 'user' as const, text: raw, time: nowTime };
+    setAgentMessages((prev) => [...prev, userMsg]);
+    if (!customText) setAgentInput('');
+    setAiThinking(true);
+    try {
+      const proposal = await previewAiCommand(raw);
+      const replyTime = new Date().toTimeString().slice(0, 5);
+      setAgentMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          text: proposal.summary,
+          source: proposal.source,
+          time: replyTime,
+        },
+      ]);
+      if (proposal.kind === 'actions') {
+        setPendingAiProposal(proposal);
+      }
+    } catch (err) {
+      setAgentMessages((prev) => [
+        ...prev,
+        {
+          id: `e_${Date.now()}`,
+          role: 'system',
+          text: err instanceof Error ? err.message : '指令解析失败，请稍后重试',
+          time: new Date().toTimeString().slice(0, 5),
+        },
+      ]);
+    } finally {
+      setAiThinking(false);
+    }
+  };
 
   const toastTimerRef = useRef<number | null>(null);
   const [currentMonth, setCurrentMonth] = useState<string>(() => {
@@ -1293,6 +1356,13 @@ export default function App() {
                 if (e.key === 'Enter') void handleQuickSubmit();
               }}
             />
+            <button
+              className="btn btn-soft"
+              style={{ padding: '8px 10px', borderRadius: 12, fontSize: 12, whiteSpace: 'nowrap' }}
+              onClick={() => setShowAgentChat(true)}
+            >
+              🤖 聊天窗
+            </button>
             <button className="btn btn-primary" style={{ padding: '8px 12px', borderRadius: 12 }} onClick={() => void handleQuickSubmit()}>
               <Send size={14} />
             </button>
@@ -5673,6 +5743,15 @@ export default function App() {
                   const msg = await applyAiProposal(pendingAiProposal);
                   setPendingAiProposal(null);
                   setQuickText('');
+                  setAgentMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `s_${Date.now()}`,
+                      role: 'system',
+                      text: `✅ ${msg}`,
+                      time: new Date().toTimeString().slice(0, 5),
+                    },
+                  ]);
                   showToast(msg);
                   await refreshAll();
                 }}
@@ -5681,6 +5760,179 @@ export default function App() {
               </button>
               <button className="btn btn-soft" onClick={() => setPendingAiProposal(null)}>
                 取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 全局右下角 AI Agent 悬浮按钮 */}
+      <button
+        onClick={() => setShowAgentChat(true)}
+        style={{
+          position: 'fixed',
+          right: 16,
+          bottom: 78,
+          zIndex: 45,
+          border: 'none',
+          borderRadius: 999,
+          padding: '10px 15px',
+          background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
+          color: '#fff',
+          fontWeight: 700,
+          fontSize: 13,
+          boxShadow: '0 8px 20px rgba(37, 99, 235, 0.35)',
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+        }}
+      >
+        🤖 AI 助手
+      </button>
+
+      {/* AI Agent 专属聊天窗抽屉 */}
+      {showAgentChat && (
+        <div className="modal-backdrop" onClick={() => setShowAgentChat(false)}>
+          <div
+            className="modal-sheet"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              height: '82vh',
+              maxHeight: '82vh',
+              display: 'flex',
+              flexDirection: 'column',
+              paddingBottom: 14,
+            }}
+          >
+            <div className="sheet-handle" />
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>🤖 小满 AI Agent</h3>
+                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                  {runMode === 'online_ai' && llmApiKey
+                    ? `DeepSeek 已接入 (${llmModel}) · 已沉淀 ${learnedRules.length} 条习惯`
+                    : runMode === 'online_ai'
+                      ? '未填 DeepSeek Key（点右侧去设置，当前使用本地防重引擎）'
+                      : `纯单机离线引擎 · 零费用（已加载 ${learnedRules.length} 条习惯）`}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {!llmApiKey && runMode === 'online_ai' && (
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '5px 9px', fontSize: 11 }}
+                    onClick={() => {
+                      setShowAgentChat(false);
+                      setTab('settings');
+                    }}
+                  >
+                    配 Key
+                  </button>
+                )}
+                {agentMessages.length > 0 && (
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '5px 9px', fontSize: 11 }}
+                    onClick={() => setAgentMessages([])}
+                  >
+                    清空
+                  </button>
+                )}
+                <button
+                  className="btn btn-soft"
+                  style={{ padding: '5px 9px', fontSize: 11 }}
+                  onClick={() => setShowAgentChat(false)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+
+            <div className="chip-group" style={{ marginTop: 0, marginBottom: 8, flexShrink: 0 }}>
+              {[
+                '今天安排了几次吃饭？',
+                '今天有没有时间冲突？',
+                '今天花了多少钱？',
+                '清理重复日程',
+                '下午4点半买菜，6点晚高峰跑单',
+              ].map((q) => (
+                <button
+                  key={q}
+                  className="chip"
+                  style={{ fontSize: 11, padding: '4px 9px' }}
+                  onClick={() => void sendAgentMessage(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: '8px 4px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              {agentMessages.length === 0 ? (
+                <div style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 12.5, marginTop: 32, lineHeight: 1.7 }}>
+                  我是你的生活 Agent，记得你今天的日程、账本往来与冰箱库存。
+                  <br />
+                  你可以直接提问核对，或让我帮你拆解日程与记账（操作前都会弹窗让你确认）。
+                </div>
+              ) : (
+                agentMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                      maxWidth: '86%',
+                      padding: '9px 12px',
+                      borderRadius: 14,
+                      fontSize: 13,
+                      lineHeight: 1.5,
+                      background:
+                        m.role === 'user'
+                          ? 'var(--primary)'
+                          : m.role === 'system'
+                            ? 'var(--green-soft)'
+                            : 'var(--surface-soft)',
+                      color: m.role === 'user' ? '#fff' : m.role === 'system' ? 'var(--green)' : 'var(--text)',
+                    }}
+                  >
+                    <div>{m.text}</div>
+                    <div style={{ fontSize: 10, opacity: 0.72, marginTop: 3 }}>
+                      {m.time}
+                      {m.source === 'deepseek' ? ' · DeepSeek Agent' : m.source === 'local' ? ' · 本地习惯引擎' : ''}
+                    </div>
+                  </div>
+                ))
+              )}
+              <div ref={agentChatEndRef} />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginTop: 8, flexShrink: 0 }}>
+              <input
+                className="input"
+                style={{ marginTop: 0, flex: 1 }}
+                placeholder={aiThinking ? 'Agent 思考中…' : '输入问题或指令，如“今天安排了几次吃饭？”'}
+                value={agentInput}
+                disabled={aiThinking}
+                onChange={(e) => setAgentInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void sendAgentMessage();
+                }}
+              />
+              <button
+                className="btn btn-primary"
+                disabled={aiThinking}
+                onClick={() => void sendAgentMessage()}
+              >
+                {aiThinking ? '思考中' : '发送'}
               </button>
             </div>
           </div>

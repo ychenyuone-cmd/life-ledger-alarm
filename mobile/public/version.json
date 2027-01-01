@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.3.0",
-  "apkVersion": "2.3.0",
+  "webVersion": "v2.3.1",
+  "apkVersion": "2.3.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.3.0 大版本迭代：1) 账本新增相互信息（往来对象、应收/应付一键结清、关联日程、跑单/代销业务净利）；2) 落地「前期在线智能自动沉淀习惯 → 后期纯单机版 → 电脑本地版」三阶段演进总控台与电脑快照双向同步。"
+  "releaseNotes": "v2.3.1 新增全局「🤖 AI 助手」悬浮入口与专属 AI Agent 聊天窗（支持历史对话、快捷提问、DeepSeek/单机引擎联动与弹窗确认执行）。"
 }

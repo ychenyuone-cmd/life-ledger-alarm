@@ -355,25 +355,45 @@ export async function getLlmConfig(): Promise<LlmConfig> {
     model: 'deepseek-chat',
     apiKey: '',
   };
-  if (!Capacitor.isNativePlatform() || !NativeAlarm.getLlmConfig) return fallback;
-  try {
-    const res = await NativeAlarm.getLlmConfig();
-    return {
-      endpoint: res?.endpoint || fallback.endpoint,
-      model: res?.model || fallback.model,
-      apiKey: res?.apiKey || '',
-    };
-  } catch {
-    return fallback;
+  if (Capacitor.isNativePlatform() && NativeAlarm.getLlmConfig) {
+    try {
+      const res = await NativeAlarm.getLlmConfig();
+      return {
+        endpoint: res?.endpoint || fallback.endpoint,
+        model: res?.model || fallback.model,
+        apiKey: res?.apiKey || '',
+      };
+    } catch {
+      return fallback;
+    }
   }
+  try {
+    const raw = localStorage.getItem('lifeledger_web_llm_cfg');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LlmConfig>;
+      return {
+        endpoint: parsed.endpoint || fallback.endpoint,
+        model: parsed.model || fallback.model,
+        apiKey: parsed.apiKey || '',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return fallback;
 }
 
 export async function saveLlmConfig(opts: LlmConfig): Promise<{ ok: boolean; message?: string }> {
-  if (!Capacitor.isNativePlatform() || !NativeAlarm.saveLlmConfig) {
-    return { ok: false, message: '仅安卓客户端支持原生保存 AI 配置' };
+  if (Capacitor.isNativePlatform() && NativeAlarm.saveLlmConfig) {
+    try {
+      return await NativeAlarm.saveLlmConfig(opts);
+    } catch {
+      return { ok: false, message: '保存 AI 配置失败' };
+    }
   }
   try {
-    return await NativeAlarm.saveLlmConfig(opts);
+    localStorage.setItem('lifeledger_web_llm_cfg', JSON.stringify(opts));
+    return { ok: true };
   } catch {
     return { ok: false, message: '保存 AI 配置失败' };
   }
@@ -386,13 +406,40 @@ export async function callLlmAgent(opts: {
   model?: string;
   apiKey?: string;
 }): Promise<{ ok: boolean; content?: string; message?: string }> {
-  if (!Capacitor.isNativePlatform() || !NativeAlarm.callLlmAgent) {
-    return { ok: false, message: '当前环境未启用原生 AI 通道' };
+  if (Capacitor.isNativePlatform() && NativeAlarm.callLlmAgent) {
+    try {
+      return await NativeAlarm.callLlmAgent(opts);
+    } catch {
+      return { ok: false, message: '调用 AI 接口失败' };
+    }
   }
   try {
-    return await NativeAlarm.callLlmAgent(opts);
+    const cfg = await getLlmConfig();
+    const endpoint = (opts.endpoint || cfg.endpoint || '').trim();
+    const model = (opts.model || cfg.model || 'deepseek-chat').trim();
+    const apiKey = (opts.apiKey ?? cfg.apiKey ?? '').trim();
+    if (!apiKey) return { ok: false, message: '请先填写 DeepSeek API Key' };
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: opts.systemPrompt },
+          { role: 'user', content: opts.userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) return { ok: false, message: `AI 接口错误 HTTP ${res.status}` };
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const content = data.choices?.[0]?.message?.content || '';
+    return content ? { ok: true, content } : { ok: false, message: 'AI 返回内容为空' };
   } catch {
-    return { ok: false, message: '调用 AI 接口失败' };
+    return { ok: false, message: '网络请求失败（浏览器端如遇跨域请在安卓客户端使用）' };
   }
 }
 
