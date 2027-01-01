@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.0",
+  "webVersion": "v0.9.1",
   "apkVersion": "1.9.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 1.9.1/v0.9.0：内置系统铃声列表弹窗与即时试听，点击更换铃声立即响应"
+  "notes": "升级 v0.9.1：优化编辑调整页面，新增打开 App 主动提醒补填已结束任务结果与一句话智能识别多笔收支记账"
 }

@@ -1041,3 +1041,44 @@ export const store = {
     return { action: 'transaction', message: `已记账：${tx.category} ¥${tx.amount}（${tx.account}）` };
   },
 };
+
+/**
+ * 智能解析任务结束补填的一句话（支持同时拆出收入与支出，例如："跑了18单赚了165，充电花了12"）。
+ */
+export function parseWrapUpSmartText(
+  raw: string,
+  defaultType: 'income' | 'expense' = 'expense',
+): { income: number; expense: number; orders?: number; note: string } {
+  const text = raw.trim();
+  if (!text) return { income: 0, expense: 0, note: '' };
+
+  let income = 0;
+  let expense = 0;
+
+  // 匹配收入关键词后的金额
+  const incMatches = text.matchAll(/(?:赚了?|收了?|收入|入账|卖了?|跑单得|代销收)\s*[¥￥]?\s*(\d+(?:\.\d+)?)/g);
+  for (const m of incMatches) {
+    income += Number(m[1] || 0);
+  }
+
+  // 匹配支出关键词后的金额
+  const expMatches = text.matchAll(/(?:花了?|支出?|付了?|成本|电费|油费|快递|买水|吃饭|扣款)\s*[¥￥]?\s*(\d+(?:\.\d+)?)/g);
+  for (const m of expMatches) {
+    expense += Number(m[1] || 0);
+  }
+
+  // 若只输了一个纯数字且未匹配关键词，按任务默认方向归类
+  if (income === 0 && expense === 0) {
+    const pureNum = text.match(/(\d+(?:\.\d+)?)/);
+    if (pureNum) {
+      const val = Number(pureNum[1]);
+      if (defaultType === 'income') income = val;
+      else expense = val;
+    }
+  }
+
+  const orderMatch = text.match(/(\d+)\s*单/);
+  const orders = orderMatch ? Number(orderMatch[1]) : undefined;
+
+  return { income, expense, orders, note: text };
+}

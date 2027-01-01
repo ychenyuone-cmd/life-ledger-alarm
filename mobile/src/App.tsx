@@ -32,6 +32,7 @@ import {
 } from './api';
 import {
   getRunMode,
+  parseWrapUpSmartText,
   setRunMode,
   store,
   type AppRunMode,
@@ -65,7 +66,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.0';
+const APP_VERSION = 'v0.9.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -142,6 +143,11 @@ export default function App() {
   const [adjustTime, setAdjustTime] = useState('');
   const [adjustEndTime, setAdjustEndTime] = useState('');
   const [adjustRemind, setAdjustRemind] = useState(true);
+  const [wrapUpModalAlarm, setWrapUpModalAlarm] = useState<AlarmItem | null>(null);
+  const [wrapUpSmartInput, setWrapUpSmartInput] = useState('');
+  const [wrapUpIncome, setWrapUpIncome] = useState('');
+  const [wrapUpExpense, setWrapUpExpense] = useState('');
+  const [wrapUpNote, setWrapUpNote] = useState('');
   const [adjustLead, setAdjustLead] = useState(0);
   const [conflictAction, setConflictAction] = useState<'shift_conflict' | 'cancel_conflict'>('shift_conflict');
   const [newSubtaskInput, setNewSubtaskInput] = useState('');
@@ -395,6 +401,54 @@ export default function App() {
     return store.findConflicts(null, alarmTime, alarmEndTime);
   }, [showAddAlarm, alarmTime, alarmEndTime]);
 
+  const openWrapUpModal = (alarm: AlarmItem) => {
+    setWrapUpSmartInput('');
+    setWrapUpIncome(alarm.tx_type === 'income' && alarm.amount ? String(alarm.amount) : '');
+    setWrapUpExpense(alarm.tx_type !== 'income' && alarm.amount ? String(alarm.amount) : '');
+    setWrapUpNote('');
+    setWrapUpModalAlarm(alarm);
+  };
+
+  const handleConfirmWrapUp = async () => {
+    if (!wrapUpModalAlarm) return;
+    const inc = Number(wrapUpIncome) || 0;
+    const exp = Number(wrapUpExpense) || 0;
+    const note = wrapUpNote.trim() || wrapUpSmartInput.trim() || `${wrapUpModalAlarm.title} 已结算`;
+
+    if (inc > 0) {
+      await store.completeAlarm(wrapUpModalAlarm.id, {
+        amount: inc,
+        category: wrapUpModalAlarm.category || '跑单收入',
+        note,
+      });
+      if (exp > 0) {
+        await store.createTransaction({
+          tx_type: 'expense',
+          amount: exp,
+          category: '跑单成本',
+          account: '微信',
+          note: `${wrapUpModalAlarm.title} 成本支出：${note}`,
+        });
+      }
+    } else if (exp > 0) {
+      await store.completeAlarm(wrapUpModalAlarm.id, {
+        amount: exp,
+        category: wrapUpModalAlarm.category || '日常支出',
+        note,
+      });
+    } else {
+      await store.completeAlarm(wrapUpModalAlarm.id, { note });
+    }
+
+    setWrapUpModalAlarm(null);
+    showToast(
+      inc > 0 || exp > 0
+        ? `已结项并入账：${inc > 0 ? `收入 +¥${inc} ` : ''}${exp > 0 ? `支出 -¥${exp}` : ''}`
+        : '已完成任务总结',
+    );
+    await refreshAll();
+  };
+
   const openSmartComplete = (alarm: AlarmItem) => {
     stopRingtone();
     setRingingAlarm(null);
@@ -415,6 +469,10 @@ export default function App() {
       setSelectedMeal(defaultOption);
       setMealCostInput(defaultOption ? String(defaultOption.est_cost) : '');
       setMealModalAlarm(alarm);
+      return;
+    }
+    if (alarm.task_type === 'bill' || /跑单|代销|收入|账单/.test(alarm.title)) {
+      openWrapUpModal(alarm);
       return;
     }
     void store.completeAlarm(alarm.id).then(() => {
@@ -743,6 +801,55 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* 打开 App 主动提醒补填已结束但未结算的任务结果（尤其跑单/代销/收支） */}
+      {(() => {
+        const nowMs = Date.now();
+        const endedPending = alarms
+          .filter((a) => {
+            if (a.status !== 'pending' && a.status !== 'snoozed') return false;
+            const endMs = a.end_at
+              ? new Date(a.end_at).getTime()
+              : new Date(a.remind_at).getTime() + 30 * 60000;
+            return endMs <= nowMs;
+          })
+          .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+        if (endedPending.length === 0 || tab !== 'timeline') return null;
+        const firstEnded = endedPending[0];
+        return (
+          <div
+            className="timeline-card"
+            style={{
+              marginBottom: 14,
+              border: '1.5px solid rgba(37, 99, 235, 0.38)',
+              background: 'var(--primary-soft)',
+            }}
+          >
+            <div className="row-between">
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--primary)' }}>
+                  📝 有 {endedPending.length} 项已结束任务待补填结果
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>{firstEnded.title}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                  结束于 {(firstEnded.end_at || firstEnded.remind_at).slice(11, 16)} · 支持一句话智能识别收入支出
+                </div>
+              </div>
+              <button
+                className="btn btn-primary"
+                style={{ padding: '8px 13px', fontSize: 12.5, whiteSpace: 'nowrap' }}
+                onClick={() =>
+                  firstEnded.task_type === 'grocery' || firstEnded.task_type === 'meal'
+                    ? openSmartComplete(firstEnded)
+                    : openWrapUpModal(firstEnded)
+                }
+              >
+                立即补填
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 统一智能指令 / 快记栏 */}
       <div className="quick-bar">
@@ -2283,6 +2390,101 @@ export default function App() {
         );
       })()}
 
+      {/* 任务结束补填结果 & 一句话智能识别收支记账抽屉 */}
+      {wrapUpModalAlarm && (
+        <div className="modal-backdrop" onClick={() => setWrapUpModalAlarm(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <h3 style={{ marginTop: 0, marginBottom: 4 }}>补填结果 · 智能记账结算</h3>
+            <div style={{ fontSize: 13, color: 'var(--primary)', fontWeight: 700, marginBottom: 12 }}>
+              {wrapUpModalAlarm.title}（{wrapUpModalAlarm.remind_at.slice(11, 16)}
+              {wrapUpModalAlarm.end_at ? ` - ${wrapUpModalAlarm.end_at.slice(11, 16)}` : ''}）
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              一句话智能识别收支（同时支持收入+成本，如“跑了18单赚了165，充电花了12”）
+            </div>
+            <div className="row-between" style={{ marginTop: 6 }}>
+              <input
+                className="input"
+                style={{ marginTop: 0, flex: 1 }}
+                placeholder="如：跑了16单赚了148，买水花了6"
+                value={wrapUpSmartInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setWrapUpSmartInput(val);
+                  const parsed = parseWrapUpSmartText(
+                    val,
+                    wrapUpModalAlarm.tx_type === 'income' ? 'income' : 'expense',
+                  );
+                  if (parsed.income > 0) setWrapUpIncome(String(parsed.income));
+                  if (parsed.expense > 0) setWrapUpExpense(String(parsed.expense));
+                  if (val.trim()) setWrapUpNote(val.trim());
+                }}
+              />
+            </div>
+
+            <div className="chip-group" style={{ marginTop: 8 }}>
+              {[50, 100, 150, 200].map((v) => (
+                <button
+                  key={v}
+                  className="chip"
+                  onClick={() => setWrapUpIncome(String(v))}
+                >
+                  收入 +¥{v}
+                </button>
+              ))}
+              {[10, 20, 50].map((v) => (
+                <button
+                  key={`exp-${v}`}
+                  className="chip"
+                  onClick={() => setWrapUpExpense(String(v))}
+                >
+                  支出 -¥{v}
+                </button>
+              ))}
+            </div>
+
+            <div className="row-between" style={{ marginTop: 10, gap: 8 }}>
+              <div style={{ flex: 1 }}>
+                <label style={{ fontSize: 11.5, color: 'var(--green)', fontWeight: 600 }}>收入金额 (元)</label>
+                <input
+                  className="input"
+                  type="number"
+                  placeholder="0"
+                  value={wrapUpIncome}
+                  onChange={(e) => setWrapUpIncome(e.target.value)}
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600 }}>支出/成本 (元)</label>
+                <input
+                  className="input"
+                  type="number"
+                  placeholder="0"
+                  value={wrapUpExpense}
+                  onChange={(e) => setWrapUpExpense(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <input
+              className="input"
+              placeholder="补充备注（如：单量、渠道或心得）"
+              value={wrapUpNote}
+              onChange={(e) => setWrapUpNote(e.target.value)}
+            />
+
+            <div className="btn-row">
+              <button className="btn btn-green" style={{ flex: 1 }} onClick={() => void handleConfirmWrapUp()}>
+                确认结项并自动入账
+              </button>
+              <button className="btn btn-soft" onClick={() => setWrapUpModalAlarm(null)}>稍后</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 闹铃铃声选择抽屉（支持系统全部铃声枚举 + 即时试听） */}
       {showRingtoneModal && (
         <div
@@ -2808,14 +3010,38 @@ export default function App() {
             />
 
             <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的开始时间</div>
+              <div className="row-between" style={{ marginBottom: 4 }}>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>时间范围（快捷设时长）</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {[30, 60, 120].map((durMin) => (
+                    <button
+                      key={durMin}
+                      className="btn btn-soft"
+                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      onClick={() => {
+                        if (!adjustTime) return;
+                        const s = new Date(adjustTime);
+                        if (Number.isNaN(s.getTime())) return;
+                        const e = new Date(s.getTime() + durMin * 60000);
+                        const iso = new Date(e.getTime() - e.getTimezoneOffset() * 60000)
+                          .toISOString()
+                          .slice(0, 16);
+                        setAdjustEndTime(iso);
+                      }}
+                    >
+                      +{durMin >= 60 ? `${durMin / 60}小时` : `${durMin}分`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>开始时间</div>
               <input
                 className="input"
                 type="datetime-local"
                 value={adjustTime}
                 onChange={(e) => setAdjustTime(e.target.value)}
               />
-              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>新的结束时间</div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 8 }}>结束时间</div>
               <input
                 className="input"
                 type="datetime-local"
