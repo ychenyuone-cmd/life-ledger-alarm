@@ -44,7 +44,6 @@ import {
   startRingtone,
   stopRingtone,
   syncNativeAlarms,
-  syncToSystemClockAlarm,
 } from './notifications';
 
 const COMMON_GROCERIES = ['番茄', '鸡蛋', '牛肉', '西兰花', '鸡胸肉', '油麦菜', '鲈鱼', '豆腐', '南瓜'];
@@ -52,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.3';
+const APP_VERSION = 'v0.6.4';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -2009,16 +2008,6 @@ export default function App() {
               >
                 🔕 静音不响
               </button>
-              <button
-                className="chip"
-                onClick={() =>
-                  void syncToSystemClockAlarm(adjustTime, adjustTitle).then((ok) =>
-                    showToast(ok ? '已写入三星系统时钟闹钟' : '仅在手机 App 内支持写入系统时钟'),
-                  )
-                }
-              >
-                ⏰ 写入系统时钟
-              </button>
             </div>
 
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>追加子任务步骤</div>
@@ -2071,7 +2060,7 @@ export default function App() {
                       setAdjustModalAlarm(null);
                       showToast(
                         adjustRemind
-                          ? `已保存并设好提醒（${adjustTime.replace('T', ' ').slice(5, 16)}）`
+                          ? `已保存，原生闹钟已自动设好（${adjustTime.replace('T', ' ').slice(5, 16)} 响铃）`
                           : '已保存日程（静音）',
                       );
                       void refreshAll();
