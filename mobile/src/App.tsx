@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.5.0';
+const APP_VERSION = 'v0.5.1';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -103,7 +103,12 @@ export default function App() {
   const [mealModalAlarm, setMealModalAlarm] = useState<AlarmItem | null>(null);
   const [adjustModalAlarm, setAdjustModalAlarm] = useState<AlarmItem | null>(null);
   const [adjustTitle, setAdjustTitle] = useState('');
+  const [adjustDesc, setAdjustDesc] = useState('');
   const [adjustTime, setAdjustTime] = useState('');
+  const [adjustRemind, setAdjustRemind] = useState(true);
+  const [adjustLead, setAdjustLead] = useState(0);
+  const [cascadeFollowing, setCascadeFollowing] = useState(true);
+  const [newSubtaskInput, setNewSubtaskInput] = useState('');
 
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
   const [groceryCustom, setGroceryCustom] = useState('');
@@ -114,10 +119,13 @@ export default function App() {
   const [mealCostInput, setMealCostInput] = useState('');
 
   const [alarmTitle, setAlarmTitle] = useState('');
+  const [alarmDesc, setAlarmDesc] = useState('');
   const [alarmType, setAlarmType] = useState<TaskType>('general');
   const [alarmPriority, setAlarmPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [alarmTime, setAlarmTime] = useState(() => offsetLocalIso(30));
   const [alarmSnooze, setAlarmSnooze] = useState(10);
+  const [alarmRemind, setAlarmRemind] = useState(true);
+  const [alarmLead, setAlarmLead] = useState(0);
   const [alarmAmount, setAlarmAmount] = useState('');
 
   // 烹饪/专注倒计时器状态
@@ -225,8 +233,9 @@ export default function App() {
       const due = alarms.find(
         (a) =>
           (a.status === 'pending' || a.status === 'snoozed') &&
+          a.remind_enabled !== false &&
           !dismissedIds.includes(a.id) &&
-          new Date(a.remind_at).getTime() <= nowMs,
+          new Date(a.remind_at).getTime() - (a.lead_minutes || 0) * 60000 <= nowMs,
       );
       if (due && (!ringingAlarm || ringingAlarm.id !== due.id)) {
         setRingingAlarm(due);
@@ -242,7 +251,11 @@ export default function App() {
     stopRingtone();
     setRingingAlarm(null);
     setAdjustTitle(alarm.title);
+    setAdjustDesc(alarm.description || '');
     setAdjustTime(alarm.remind_at.slice(0, 16));
+    setAdjustRemind(alarm.remind_enabled !== false);
+    setAdjustLead(alarm.lead_minutes || 0);
+    setNewSubtaskInput('');
     setAdjustModalAlarm(alarm);
   };
 
@@ -657,12 +670,24 @@ export default function App() {
                           </span>
                         </div>
 
-                        <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{alarm.title}</div>
+                        <div
+                          style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8, cursor: 'pointer' }}
+                          onClick={() => openAdjustModal(alarm)}
+                        >
+                          {alarm.title}
+                        </div>
                         {alarm.description ? (
                           <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
                             {alarm.description}
                           </div>
                         ) : null}
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 6 }}>
+                          {alarm.remind_enabled === false
+                            ? '🔕 静音（不响铃）'
+                            : alarm.lead_minutes
+                              ? `🔔 提前 ${alarm.lead_minutes} 分钟响铃`
+                              : '🔔 准点响铃提醒'}
+                        </div>
 
                         {alarm.subtasks && alarm.subtasks.length > 0 && (
                           <div
@@ -1623,76 +1648,148 @@ export default function App() {
         </div>
       )}
 
-      {/* 不接受日程 / 调整时间 / 改新日程抽屉 */}
+      {/* 编辑 / 调整时间 / 不接受日程抽屉 */}
       {adjustModalAlarm && (
         <div className="modal-backdrop" onClick={() => setAdjustModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>调整或更改日程</h3>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 8 }}>
-              当前在忙或不接受原安排？可直接改时间、换新日程或跳过本次：
-            </div>
+            <h3 style={{ marginTop: 0 }}>编辑与调整日程</h3>
 
-            <div className="chip-group">
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>日程标题</label>
+            <input
+              className="input"
+              placeholder="输入日程内容"
+              value={adjustTitle}
+              onChange={(e) => setAdjustTitle(e.target.value)}
+            />
+
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginTop: 10 }}>
+              任务笔记 / 备注（写下具体要做的事）
+            </label>
+            <textarea
+              className="input"
+              rows={2}
+              placeholder="例如：正在做 App 开发，完成后再开始下一项…"
+              value={adjustDesc}
+              onChange={(e) => setAdjustDesc(e.target.value)}
+            />
+
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>
+              快速推迟（点一下填入下方时间，不会直接关闭）
+            </div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
               {[
-                ['+15分钟', 15],
-                ['+30分钟', 30],
-                ['+1小时', 60],
-                ['+2小时', 120],
-              ].map(([label, mins]) => (
+                ['基于现在 +15m', offsetLocalIso(15)],
+                ['基于现在 +30m', offsetLocalIso(30)],
+                ['基于现在 +1h', offsetLocalIso(60)],
+                [
+                  '原时间 +30m',
+                  (() => {
+                    const d = new Date(new Date(adjustTime || adjustModalAlarm.remind_at).getTime() + 30 * 60000);
+                    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                  })(),
+                ],
+                [
+                  '移到明天',
+                  (() => {
+                    const d = new Date(adjustTime || adjustModalAlarm.remind_at);
+                    d.setDate(d.getDate() + 1);
+                    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                  })(),
+                ],
+              ].map(([label, val]) => (
                 <button
-                  key={String(label)}
-                  className="chip selected"
-                  onClick={() =>
-                    void store
-                      .updateAlarm(adjustModalAlarm.id, {
-                        remind_at: offsetLocalIso(Number(mins)),
-                        status: 'snoozed',
-                      })
-                      .then(() => {
-                        setAdjustModalAlarm(null);
-                        showToast(`已顺延 ${label}`);
-                        void refreshAll();
-                      })
-                  }
+                  key={label}
+                  className={`chip ${adjustTime === val ? 'selected' : ''}`}
+                  onClick={() => setAdjustTime(val)}
                 >
                   {label}
                 </button>
               ))}
-              <button
-                className="chip"
-                onClick={() => {
-                  const d = new Date(adjustModalAlarm.remind_at);
-                  d.setDate(d.getDate() + 1);
-                  const nextIso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-                    .toISOString()
-                    .slice(0, 16);
-                  void store
-                    .updateAlarm(adjustModalAlarm.id, { remind_at: nextIso, status: 'pending' })
-                    .then(() => {
-                      setAdjustModalAlarm(null);
-                      showToast('已移到明天同一时间');
-                      void refreshAll();
-                    });
-                }}
-              >
-                移到明天
-              </button>
             </div>
 
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 14 }}>或直接修改为新日程与新时间</div>
-            <input
-              className="input"
-              placeholder="输入新的日程内容"
-              value={adjustTitle}
-              onChange={(e) => setAdjustTitle(e.target.value)}
-            />
             <input
               className="input"
               type="datetime-local"
               value={adjustTime}
               onChange={(e) => setAdjustTime(e.target.value)}
             />
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                marginTop: 10,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={cascadeFollowing}
+                onChange={(e) => setCascadeFollowing(e.target.checked)}
+              />
+              <span>推迟时，自动顺延今天排在后面的未完成日程</span>
+            </label>
+
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>响铃提醒设置</div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              <button
+                className={`chip ${adjustRemind && adjustLead === 0 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAdjustRemind(true);
+                  setAdjustLead(0);
+                }}
+              >
+                🔔 准点响铃
+              </button>
+              <button
+                className={`chip ${adjustRemind && adjustLead === 10 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAdjustRemind(true);
+                  setAdjustLead(10);
+                }}
+              >
+                🔔 提前10m
+              </button>
+              <button
+                className={`chip ${!adjustRemind ? 'selected' : ''}`}
+                onClick={() => setAdjustRemind(false)}
+              >
+                🔕 静音不响
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>追加子任务步骤</div>
+            <div className="row-between" style={{ marginTop: 4 }}>
+              <input
+                className="input"
+                style={{ marginTop: 0 }}
+                placeholder="输入子步骤后点添加"
+                value={newSubtaskInput}
+                onChange={(e) => setNewSubtaskInput(e.target.value)}
+              />
+              <button
+                className="btn btn-soft"
+                onClick={() => {
+                  if (!newSubtaskInput.trim()) return;
+                  const nextSubs = [
+                    ...(adjustModalAlarm.subtasks || []),
+                    { id: `st_${Date.now()}`, title: newSubtaskInput.trim(), done: false },
+                  ];
+                  void store
+                    .updateAlarm(adjustModalAlarm.id, { subtasks: nextSubs })
+                    .then(() => {
+                      setAdjustModalAlarm({ ...adjustModalAlarm, subtasks: nextSubs });
+                      setNewSubtaskInput('');
+                      void refreshAll();
+                    });
+                }}
+              >
+                添加
+              </button>
+            </div>
 
             <div className="btn-row">
               <button
@@ -1702,17 +1799,25 @@ export default function App() {
                   void store
                     .updateAlarm(adjustModalAlarm.id, {
                       title: adjustTitle,
+                      description: adjustDesc,
                       remind_at: adjustTime,
+                      remind_enabled: adjustRemind,
+                      lead_minutes: adjustLead,
+                      cascade_following: cascadeFollowing,
                       status: 'pending',
                     })
                     .then(() => {
                       setAdjustModalAlarm(null);
-                      showToast('已保存新的日程安排');
+                      showToast(
+                        adjustRemind
+                          ? `已保存并设好提醒（${adjustTime.replace('T', ' ').slice(5, 16)}）`
+                          : '已保存日程（静音）',
+                      );
                       void refreshAll();
                     })
                 }
               >
-                保存新日程
+                保存调整
               </button>
               <button
                 className="btn btn-soft"
@@ -1761,6 +1866,40 @@ export default function App() {
               value={alarmTitle}
               onChange={(e) => setAlarmTitle(e.target.value)}
             />
+            <textarea
+              className="input"
+              rows={2}
+              placeholder="详细备注或笔记（可选）"
+              value={alarmDesc}
+              onChange={(e) => setAlarmDesc(e.target.value)}
+            />
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>响铃提醒</div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              <button
+                className={`chip ${alarmRemind && alarmLead === 0 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAlarmRemind(true);
+                  setAlarmLead(0);
+                }}
+              >
+                🔔 准点响铃
+              </button>
+              <button
+                className={`chip ${alarmRemind && alarmLead === 10 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAlarmRemind(true);
+                  setAlarmLead(10);
+                }}
+              >
+                🔔 提前10m
+              </button>
+              <button
+                className={`chip ${!alarmRemind ? 'selected' : ''}`}
+                onClick={() => setAlarmRemind(false)}
+              >
+                🔕 静音
+              </button>
+            </div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>优先级</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
               {(
@@ -1833,8 +1972,11 @@ export default function App() {
                   void store
                     .createAlarm({
                       title: alarmTitle.trim(),
+                      description: alarmDesc.trim(),
                       task_type: alarmType,
                       priority: alarmPriority,
+                      remind_enabled: alarmRemind,
+                      lead_minutes: alarmLead,
                       remind_at: alarmTime,
                       snooze_minutes: alarmSnooze,
                       amount: parsedAmount > 0 ? parsedAmount : undefined,
@@ -1843,6 +1985,7 @@ export default function App() {
                     })
                     .then(() => {
                       setAlarmTitle('');
+                      setAlarmDesc('');
                       setAlarmAmount('');
                       setShowAddAlarm(false);
                       showToast('已添加到生活时间轴');

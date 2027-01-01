@@ -113,9 +113,10 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
 
   const now = Date.now();
   const futureNotifications = alarms
-    .filter((a) => a.status === 'pending' || a.status === 'snoozed')
+    .filter((a) => (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false)
     .map((a) => {
-      const targetMs = new Date(a.remind_at).getTime();
+      const leadMs = (a.lead_minutes || 0) * 60000;
+      const targetMs = new Date(a.remind_at).getTime() - leadMs;
       const scheduleAt = targetMs > now ? new Date(targetMs) : new Date(now + 2000);
       return {
         id: a.id,

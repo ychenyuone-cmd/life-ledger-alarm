@@ -253,6 +253,8 @@ export const store = {
     task_type: TaskType;
     priority?: 'high' | 'medium' | 'low';
     subtasks?: SubTask[];
+    remind_enabled?: boolean;
+    lead_minutes?: number;
     remind_at: string;
     snooze_minutes?: number;
     amount?: number;
@@ -268,6 +270,8 @@ export const store = {
       task_type: data.task_type,
       priority: data.priority || (data.task_type === 'bill' ? 'high' : 'medium'),
       subtasks: data.subtasks || [],
+      remind_enabled: data.remind_enabled ?? true,
+      lead_minutes: data.lead_minutes ?? 0,
       remind_at: data.remind_at.replace(' ', 'T'),
       status: 'pending',
       snooze_minutes: data.snooze_minutes ?? 10,
@@ -386,6 +390,9 @@ export const store = {
       status?: AlarmItem['status'];
       priority?: 'high' | 'medium' | 'low';
       subtasks?: SubTask[];
+      remind_enabled?: boolean;
+      lead_minutes?: number;
+      cascade_following?: boolean;
     },
   ): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) {
@@ -395,12 +402,37 @@ export const store = {
     const db = loadLocal();
     const alarm = db.alarms.find((a) => a.id === id);
     if (!alarm) return;
+
+    const oldMs = new Date(alarm.remind_at).getTime();
     if (patch.title !== undefined) alarm.title = patch.title.trim() || alarm.title;
     if (patch.description !== undefined) alarm.description = patch.description.trim();
     if (patch.remind_at !== undefined) alarm.remind_at = patch.remind_at.replace(' ', 'T');
     if (patch.status !== undefined) alarm.status = patch.status;
     if (patch.priority !== undefined) alarm.priority = patch.priority;
     if (patch.subtasks !== undefined) alarm.subtasks = patch.subtasks;
+    if (patch.remind_enabled !== undefined) alarm.remind_enabled = patch.remind_enabled;
+    if (patch.lead_minutes !== undefined) alarm.lead_minutes = patch.lead_minutes;
+
+    // 若勾选顺延后续任务，把同一天排在后面的未完成任务一起顺延相同分钟数
+    if (patch.cascade_following && patch.remind_at) {
+      const newMs = new Date(alarm.remind_at).getTime();
+      const diffMs = newMs - oldMs;
+      if (diffMs > 0) {
+        const dayPrefix = alarm.remind_at.slice(0, 10);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        db.alarms.forEach((other) => {
+          if (
+            other.id !== id &&
+            (other.status === 'pending' || other.status === 'snoozed') &&
+            other.remind_at.slice(0, 10) === dayPrefix &&
+            new Date(other.remind_at).getTime() >= oldMs
+          ) {
+            const shifted = new Date(new Date(other.remind_at).getTime() + diffMs);
+            other.remind_at = `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}T${pad(shifted.getHours())}:${pad(shifted.getMinutes())}:00`;
+          }
+        });
+      }
+    }
     saveLocal(db);
   },
 

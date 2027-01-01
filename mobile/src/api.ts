@@ -44,6 +44,8 @@ export interface AlarmItem {
   task_type: TaskType;
   priority?: 'high' | 'medium' | 'low';
   subtasks?: SubTask[];
+  remind_enabled?: boolean;
+  lead_minutes?: number;
   remind_at: string;
   status: 'pending' | 'snoozed' | 'done' | 'skipped';
   snooze_minutes: number;
