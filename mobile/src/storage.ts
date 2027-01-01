@@ -233,7 +233,7 @@ function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['target
 export function getRunMode(): AppRunMode {
   const saved = localStorage.getItem(MODE_KEY);
   if (saved === 'local' || saved === 'online') return saved;
-  return 'online';
+  return 'local';
 }
 
 function isCustomBackend(): boolean {
@@ -242,6 +242,7 @@ function isCustomBackend(): boolean {
 
 export function setRunMode(mode: AppRunMode): void {
   localStorage.setItem(MODE_KEY, mode);
+  syncSettingsSnapshot();
 }
 
 export function exportLocalBackup(): string {
@@ -257,15 +258,32 @@ export function exportLocalBackup(): string {
 
 export async function restoreFromNativeVaultIfEmpty(): Promise<boolean> {
   try {
+    const hasLocalStore = Boolean(localStorage.getItem(LOCAL_DB_KEY));
     const current = loadLocal();
     const isEmpty =
       current.alarms.length === 0 &&
       current.transactions.length === 0 &&
       current.pantry.length === 0;
-    if (!isEmpty) {
-      // 当前已有数据，顺便同步一份到原生保险库
-      saveNativeVaultBackup(JSON.stringify(current));
+    if (hasLocalStore && !isEmpty) {
+      // 当前已有数据，同步完整业务数据 + 历史设置到原生保险库
+      saveNativeVaultBackup(
+        JSON.stringify({
+          ...current,
+          appSettings: readAppSettingsSnapshot(),
+        }),
+      );
       return false;
+    }
+    if (hasLocalStore && isEmpty) {
+      // 用户已有本地库记录（可能只是刚设置完参数或主动清空），仅当本地无任何保险库以外的设置时才尝试恢复
+      const vaultJson = await loadNativeVaultBackup();
+      if (!vaultJson) return false;
+      const parsed = JSON.parse(vaultJson) as Partial<LocalStoreState>;
+      const vaultHasData =
+        (Array.isArray(parsed.alarms) && parsed.alarms.length > 0) ||
+        (Array.isArray(parsed.transactions) && parsed.transactions.length > 0) ||
+        (Array.isArray(parsed.pantry) && parsed.pantry.length > 0);
+      if (!vaultHasData) return false;
     }
     const vaultJson = await loadNativeVaultBackup();
     if (vaultJson) {

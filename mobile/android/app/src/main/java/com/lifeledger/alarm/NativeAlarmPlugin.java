@@ -883,6 +883,22 @@ public class NativeAlarmPlugin extends Plugin {
                     return;
                 }
 
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                    try {
+                        Intent permIntent = new Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + ctx.getPackageName())
+                        );
+                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(permIntent);
+                    } catch (Throwable ignored) {
+                    }
+                    ret.put("ok", false);
+                    ret.put("message", "请先开启“允许安装未知应用”权限，返回后再次点击立即下载安装");
+                    call.resolve(ret);
+                    return;
+                }
+
                 Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
                         ctx,
                         ctx.getPackageName() + ".fileprovider",
