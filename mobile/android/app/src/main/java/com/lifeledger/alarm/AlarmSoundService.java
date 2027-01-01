@@ -73,7 +73,14 @@ public class AlarmSoundService extends Service {
                 .setOngoing(true)
                 .build();
 
-        startForeground(30001, notif);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(30001, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(30001, notif);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void startSoundAndVibrate() {

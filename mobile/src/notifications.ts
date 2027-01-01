@@ -3,9 +3,11 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import type { AlarmItem } from './api';
 
 interface NativeAlarmPluginInterface {
-  scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<void>;
+  scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
   setSystemClockAlarm(opts: { hour: number; minute: number; message: string }): Promise<void>;
+  checkExactAlarmPermission?(): Promise<{ granted: boolean }>;
+  openExactAlarmSettings?(): Promise<void>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -68,31 +70,35 @@ export async function requestAlarmPermissions(): Promise<boolean> {
     return true;
   }
 
-  const perm = await LocalNotifications.requestPermissions();
-  if (perm.display !== 'granted') return false;
+  try {
+    const perm = await LocalNotifications.requestPermissions();
+    if (perm.display !== 'granted') return false;
 
-  await LocalNotifications.registerActionTypes({
-    types: [
-      {
-        id: 'ALARM_ACTIONS',
-        actions: [
-          { id: 'complete', title: '已完成' },
-          { id: 'snooze', title: '推迟 10 分钟' },
-        ],
-      },
-    ],
-  });
+    await LocalNotifications.registerActionTypes({
+      types: [
+        {
+          id: 'ALARM_ACTIONS',
+          actions: [
+            { id: 'complete', title: '已完成' },
+            { id: 'snooze', title: '推迟 10 分钟' },
+          ],
+        },
+      ],
+    });
 
-  await LocalNotifications.createChannel({
-    id: 'strong_alarm_v2',
-    name: '强提醒闹铃',
-    description: '记账与日程高优先级响铃通道',
-    importance: 5,
-    visibility: 1,
-    vibration: true,
-  });
+    await LocalNotifications.createChannel({
+      id: 'strong_alarm_v2',
+      name: '强提醒闹铃',
+      description: '记账与日程高优先级响铃通道',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
 
-  return true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 初始化 Android 原生通知监听。 */

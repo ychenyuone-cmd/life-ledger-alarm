@@ -30,13 +30,17 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
 
         // 启动前台响铃服务（确保即便系统未自动亮屏，闹钟铃声和震动也能持续响起）
-        Intent serviceIntent = new Intent(context, AlarmSoundService.class);
-        serviceIntent.putExtra("alarm_id", id);
-        serviceIntent.putExtra("alarm_title", title);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(serviceIntent);
-        } else {
-            context.startService(serviceIntent);
+        try {
+            Intent serviceIntent = new Intent(context, AlarmSoundService.class);
+            serviceIntent.putExtra("alarm_id", id);
+            serviceIntent.putExtra("alarm_title", title);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent);
+            } else {
+                context.startService(serviceIntent);
+            }
+        } catch (Throwable ignored) {
+            // Android 14+ 极端后台限制下若服务启动受限，仍继续发送 FullScreenIntent 闹钟通知
         }
 
         // 同时发送带 FullScreenIntent 的原生闹钟通知
