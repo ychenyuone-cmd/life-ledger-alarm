@@ -60,7 +60,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.8';
+const APP_VERSION = 'v0.8.9';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -928,6 +928,66 @@ export default function App() {
             ))}
           </div>
 
+          {activeAlarms.length > 0 && (() => {
+            const nowMs = Date.now();
+            const focusAlarm =
+              activeAlarms.find((a) => {
+                const s = new Date(a.remind_at).getTime();
+                const e = a.end_at ? new Date(a.end_at).getTime() : s + 30 * 60000;
+                return nowMs >= s && nowMs <= e;
+              }) || activeAlarms[0];
+            const sMs = new Date(focusAlarm.remind_at).getTime();
+            const eMs = focusAlarm.end_at ? new Date(focusAlarm.end_at).getTime() : sMs + 30 * 60000;
+            const isRunning = nowMs >= sMs && nowMs <= eMs;
+            const isLate = nowMs > eMs;
+            const diffMin = Math.max(1, Math.round((sMs - nowMs) / 60000));
+            return (
+              <div className={`focus-now-card ${isLate ? 'overdue' : ''}`}>
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 800,
+                      color: isLate ? 'var(--red)' : 'var(--primary)',
+                    }}
+                  >
+                    {isRunning
+                      ? '🎯 当前任务重点提醒 · 正在进行'
+                      : isLate
+                        ? '⏰ 当前任务重点提醒 · 已到点待处理'
+                        : `⏭ 即将开始 · 还有 ${diffMin} 分钟`}
+                  </span>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    {focusAlarm.remind_at.slice(11, 16)}
+                    {focusAlarm.end_at ? ` - ${focusAlarm.end_at.slice(11, 16)}` : ''}
+                  </span>
+                </div>
+                <div style={{ fontSize: 17, fontWeight: 800, lineHeight: 1.35 }}>{focusAlarm.title}</div>
+                {focusAlarm.description ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4, lineHeight: 1.45 }}>
+                    {focusAlarm.description}
+                  </div>
+                ) : null}
+                <div className="btn-row" style={{ marginTop: 10 }}>
+                  <button
+                    className="btn btn-primary"
+                    style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                    onClick={() => openSmartComplete(focusAlarm)}
+                  >
+                    <CheckCircle2 size={15} /> 完成本项
+                  </button>
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '8px 12px', fontSize: 13 }}
+                    onClick={() => openAdjustModal(focusAlarm)}
+                  >
+                    延迟 / 不接受
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {activeAlarms.length === 0 && finishedAlarms.length === 0 ? (
             <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
               当前视图暂无安排～<br />
@@ -939,73 +999,46 @@ export default function App() {
                 const isOverdue = new Date(alarm.remind_at).getTime() <= Date.now();
                 const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
                 const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
+                const endTimeStr = alarm.end_at ? alarm.end_at.slice(11, 16) : '';
                 const datePart = alarm.remind_at.slice(0, 10);
                 const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
                   .toISOString()
                   .slice(0, 10);
                 const dayLabel = datePart === todayIso ? '今天' : datePart.slice(5);
-                const isLast = idx === activeAlarms.length - 1;
-                const priColor =
-                  alarm.priority === 'high'
-                    ? '#ef4444'
-                    : alarm.priority === 'low'
-                      ? '#94a3b8'
-                      : '#2563eb';
                 const startMs = new Date(alarm.remind_at).getTime();
                 const endMs = alarm.end_at ? new Date(alarm.end_at).getTime() : startMs + 30 * 60000;
                 const nowMs = Date.now();
                 const isNowFocus = nowMs >= startMs && nowMs <= endMs;
                 return (
-                  <div key={alarm.id} className="tl-row">
-                    <div className="tl-axis">
-                      {timelineFilter === 'all' && (
-                        <span style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 2 }}>{dayLabel}</span>
-                      )}
-                      <span className="tl-time">{timeStr}</span>
-                      {alarm.end_at && (
-                        <span className="tl-endtime">{alarm.end_at.slice(11, 16)}</span>
-                      )}
+                  <div key={alarm.id} className="tl-center-item">
+                    {idx > 0 && <div className="tl-center-stem" />}
+                    <div className={`tl-center-pill ${isNowFocus ? 'now' : isOverdue ? 'overdue' : ''}`}>
+                      <span>{alarm.remind_enabled === false ? '🔕' : '⏰'}</span>
+                      <span>
+                        {timelineFilter === 'all' ? `${dayLabel} ` : ''}
+                        {timeStr}
+                        {endTimeStr ? ` - ${endTimeStr}` : ''}
+                      </span>
+                      {isNowFocus && <span>· 进行中</span>}
+                      {!isNowFocus && isOverdue && <span>· 已到点</span>}
                     </div>
 
-                    <div className="tl-track">
-                      <span
-                        className={`tl-dot ${isOverdue && !isNowFocus ? 'overdue' : ''}`}
-                        style={!isOverdue ? { borderColor: priColor } : undefined}
-                      />
-                      {!isLast && <span className="tl-line" />}
-                    </div>
-
-                    <div className="tl-content">
+                    <div className="tl-center-card-wrap">
                       <div
                         className={`timeline-card ${isNowFocus ? 'now-focus' : isOverdue ? 'overdue' : ''}`}
                         style={{ padding: '12px 14px' }}
                       >
                         <div className="row-between" style={{ alignItems: 'flex-start' }}>
                           <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => openAdjustModal(alarm)}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <span className={`scene-tag ${scene.cls}`} style={{ padding: '2px 7px', fontSize: 10.5 }}>
+                            <div className="row-between" style={{ marginBottom: 4 }}>
+                              <span className={`scene-tag ${scene.cls}`} style={{ padding: '2px 8px', fontSize: 10.5 }}>
                                 {scene.label}
                               </span>
-                              {isNowFocus && (
-                                <span
-                                  style={{
-                                    fontSize: 10.5,
-                                    fontWeight: 700,
-                                    color: 'var(--primary)',
-                                    background: 'var(--primary-soft)',
-                                    padding: '2px 7px',
-                                    borderRadius: 999,
-                                  }}
-                                >
-                                  进行中
-                                </span>
-                              )}
-                              <span style={{ fontSize: 10.5, color: isOverdue && !isNowFocus ? 'var(--red)' : 'var(--muted)' }}>
-                                {alarm.remind_enabled === false ? '🔕' : '🔔'}
-                                {isOverdue && !isNowFocus ? ' 已到点' : ''}
+                              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                点击卡片调时间/加子任务
                               </span>
                             </div>
-                            <div style={{ fontSize: 15, fontWeight: 700, marginTop: 6, lineHeight: 1.35 }}>
+                            <div style={{ fontSize: 15.5, fontWeight: 700, lineHeight: 1.35 }}>
                               {alarm.title}
                             </div>
                             {alarm.description ? (

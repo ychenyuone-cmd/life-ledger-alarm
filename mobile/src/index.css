@@ -241,11 +241,72 @@ body {
   gap: 6px;
 }
 
-/* 现代 Structured 风格时间轴布局 */
+/* 居中串联式现代时间轴布局 */
 .timeline-wrapper {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 0;
+}
+
+.tl-center-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tl-center-stem {
+  width: 2px;
+  height: 14px;
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.28) 0%, var(--border) 100%);
+}
+
+.tl-center-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  z-index: 1;
+}
+
+.tl-center-pill.now {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.tl-center-pill.overdue {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+.tl-center-card-wrap {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.focus-now-card {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.1) 0%, var(--surface) 70%);
+  border: 1.5px solid rgba(37, 99, 235, 0.38);
+  border-radius: 20px;
+  padding: 14px 15px;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.1);
+  margin-bottom: 14px;
+}
+
+.focus-now-card.overdue {
+  background: linear-gradient(135deg, var(--red-soft) 0%, var(--surface) 75%);
+  border-color: rgba(220, 38, 38, 0.42);
 }
 
 .tl-row {
