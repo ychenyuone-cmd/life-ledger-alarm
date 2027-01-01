@@ -73,7 +73,11 @@ function loadLocal(): LocalStoreState {
 }
 
 function saveLocal(state: LocalStoreState): void {
-  localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(state));
+  } catch {
+    // 忽略浏览器存储配额异常，防止白屏
+  }
 }
 
 function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['targets'] {
@@ -154,7 +158,10 @@ export function importLocalBackup(rawJson: string): { ok: boolean; message: stri
   }
 }
 
-const nowIso = () => new Date().toISOString().slice(0, 19);
+const nowIso = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+};
 
 /** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
 export const store = {
@@ -436,8 +443,9 @@ export const store = {
     alarm.remind_at = toIso(newStartMs);
     alarm.end_at = toIso(newEndMs);
 
-    // 若延迟后与紧接着的下一项任务时段重叠，自动顺延冲突的下一项（含起床赖床顺延早间安排）
+    // 若延迟后与紧接着的后续任务时段连锁重叠，依次向后顺延直到无冲突
     let shiftedCount = 0;
+    let cursorEndMs = newEndMs;
     const nextCandidates = db.alarms
       .filter((other) => other.id !== id && (other.status === 'pending' || other.status === 'snoozed'))
       .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
@@ -445,12 +453,13 @@ export const store = {
     for (const nextItem of nextCandidates) {
       const sB = new Date(nextItem.remind_at).getTime();
       const eB = nextItem.end_at ? new Date(nextItem.end_at).getTime() : sB + 30 * 60000;
-      if (sB < newEndMs && eB > newStartMs) {
+      if (Number.isNaN(sB) || Number.isNaN(eB)) continue;
+      if (sB < cursorEndMs && eB > newStartMs) {
         const durB = eB > sB ? eB - sB : 30 * 60000;
-        nextItem.remind_at = toIso(newEndMs);
-        nextItem.end_at = toIso(newEndMs + durB);
+        nextItem.remind_at = toIso(cursorEndMs);
+        cursorEndMs = cursorEndMs + durB;
+        nextItem.end_at = toIso(cursorEndMs);
         shiftedCount += 1;
-        break; // 按规则：当前任务变动只自动顺延冲突的下一项
       }
     }
 
@@ -513,10 +522,6 @@ export const store = {
       conflict_action?: 'keep' | 'shift_conflict' | 'cancel_conflict';
     },
   ): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
-      await api.snoozeAlarm(id, 30);
-      return;
-    }
     const db = loadLocal();
     const alarm = db.alarms.find((a) => a.id === id);
     if (!alarm) return;

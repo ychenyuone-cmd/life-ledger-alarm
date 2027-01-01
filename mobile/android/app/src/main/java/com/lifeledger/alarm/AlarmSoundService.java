@@ -140,9 +140,19 @@ public class AlarmSoundService extends Service {
                             .build()
             );
             mediaPlayer.setLooping(true);
-            mediaPlayer.prepare();
-            mediaPlayer.start();
+            mediaPlayer.setOnPreparedListener(mp -> {
+                try {
+                    mp.start();
+                } catch (Throwable ignored) {
+                }
+            });
+            mediaPlayer.setOnErrorListener((mp, what, extra) -> {
+                stopSoundAndVibrateStatic();
+                return true;
+            });
+            mediaPlayer.prepareAsync();
         } catch (Exception ignored) {
+            stopSoundAndVibrateStatic();
         }
 
         try {

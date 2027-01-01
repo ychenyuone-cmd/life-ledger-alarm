@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Apple,
   BellRing,
@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.12';
+const APP_VERSION = 'v0.9.13';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -201,7 +201,11 @@ export default function App() {
   const [newPantryName, setNewPantryName] = useState('');
   const [serverInput, setServerInput] = useState(getApiBase());
 
-  const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
+  const toastTimerRef = useRef<number | null>(null);
+  const currentMonth = useMemo(() => {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 7);
+  }, []);
 
   const refreshPermissions = useCallback(async () => {
     const [st, rt, guard] = await Promise.all([
@@ -220,7 +224,11 @@ export default function App() {
       stopRingtone();
       setRingingAlarm(null);
       const list = await store.listAlarms();
-      const target = list.find((a) => a.id === pendingAction.alarmId);
+      const target = list.find(
+        (a) =>
+          a.id === pendingAction.alarmId ||
+          Math.abs(Math.floor(a.id)) % 100000000 === Math.floor(pendingAction.alarmId / 2),
+      );
       if (target) {
         if (pendingAction.action === 'accept') {
           if (target.title.includes('起床')) {
@@ -228,6 +236,7 @@ export default function App() {
             showToast('已确认起床，今日日程已就绪');
           } else {
             setDismissedIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+            await store.updateAlarm(target.id, { remind_enabled: false });
             showToast(`✓ 已接受「${target.title}」，开始执行中`);
           }
           await refreshAll();
@@ -288,8 +297,24 @@ export default function App() {
   }, [dark]);
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(''), 2500);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg('');
+      toastTimerRef.current = null;
+    }, 2500);
+  };
+
+  /** 同步关闭全屏响铃弹窗，并做乐观状态更新，彻底杜绝异步回弹重响（点两次才关闭）。 */
+  const dismissRingingOptimistic = (id: number, nextStatus?: AlarmItem['status']) => {
+    stopRingtone();
+    setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    if (nextStatus) {
+      setAlarms((prev) => prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)));
+    }
+    setRingingAlarm(null);
   };
 
   useEffect(() => {
@@ -2590,20 +2615,24 @@ export default function App() {
               className="btn btn-green"
               style={{ padding: 14, fontSize: 16 }}
               onClick={() => {
-                stopRingtone();
                 if (isWakeUp) {
                   const id = ringingAlarm.id;
-                  setRingingAlarm(null);
+                  dismissRingingOptimistic(id, 'done');
                   void store.completeAlarm(id, { note: '已按时起床' }).then(() => {
                     showToast('已确认起床，今日日程已就绪');
                     void refreshAll();
                   });
                 } else if (ringingAlarm.task_type === 'grocery' || ringingAlarm.task_type === 'meal') {
+                  dismissRingingOptimistic(ringingAlarm.id);
                   openSmartComplete(ringingAlarm);
                 } else {
-                  setDismissedIds((prev) => [...prev, ringingAlarm.id]);
-                  setRingingAlarm(null);
-                  showToast(`已接受「${ringingAlarm.title}」，开始执行中`);
+                  const id = ringingAlarm.id;
+                  const title = ringingAlarm.title;
+                  dismissRingingOptimistic(id);
+                  void store.updateAlarm(id, { remind_enabled: false }).then(() => {
+                    showToast(`已接受「${title}」，开始执行中`);
+                    void refreshAll();
+                  });
                 }
               }}
             >
@@ -2636,9 +2665,8 @@ export default function App() {
               className="btn btn-soft"
               style={{ padding: 12, fontSize: 14.5 }}
               onClick={() => {
-                stopRingtone();
                 const target = ringingAlarm;
-                setRingingAlarm(null);
+                dismissRingingOptimistic(target.id, 'skipped');
                 const slotStart = (target.remind_at || '').slice(0, 16);
                 const slotEnd = (target.end_at || '').slice(0, 16);
                 const firstPendingSub = (target.subtasks || []).find((st) => !st.done);
@@ -3886,25 +3914,10 @@ export default function App() {
               value={txNote}
               onChange={(e) => setTxNote(e.target.value)}
             />
-            {newAlarmConflicts.length > 0 && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '9px 11px',
-                  borderRadius: 12,
-                  background: 'var(--red-soft)',
-                  color: 'var(--red)',
-                  fontSize: 12,
-                }}
-              >
-                ⚠️ 该时段与「{newAlarmConflicts[0].title}」冲突，请换个时间再保存！
-              </div>
-            )}
             <div className="btn-row">
               <button
                 className="btn btn-primary"
-                style={{ flex: 1, opacity: newAlarmConflicts.length > 0 ? 0.5 : 1 }}
-                disabled={newAlarmConflicts.length > 0}
+                style={{ flex: 1 }}
                 onClick={() => {
                   const val = Number(txAmount);
                   if (!val || val <= 0) return;

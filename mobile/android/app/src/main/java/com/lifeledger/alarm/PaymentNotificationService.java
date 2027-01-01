@@ -79,8 +79,11 @@ public class PaymentNotificationService extends NotificationListenerService {
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(5000);
 
-                String safeText = rawText.replace("\"", "\\\"");
-                String json = "{\"source\":\"" + source + "\",\"raw_text\":\"" + safeText + "\",\"auto_complete_task\":false}";
+                org.json.JSONObject payload = new org.json.JSONObject();
+                payload.put("source", source);
+                payload.put("raw_text", rawText);
+                payload.put("auto_complete_task", false);
+                String json = payload.toString();
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(json.getBytes(StandardCharsets.UTF_8));
                 }

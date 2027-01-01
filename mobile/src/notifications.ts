@@ -56,6 +56,8 @@ const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
 
 let audioCtx: AudioContext | null = null;
 let ringTimer: number | null = null;
+let previewStopTimer: number | null = null;
+let nativeListenerRegistered = false;
 
 /** 使用 Web Audio API 播放循环闹铃音（App 前台到点时响铃）。 */
 export function startRingtone(): void {
@@ -156,6 +158,8 @@ export async function setupNativeNotifications(
 ): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   await requestAlarmPermissions();
+  if (nativeListenerRegistered) return;
+  nativeListenerRegistered = true;
 
   await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
     const alarmId = Number(event.notification.id);
@@ -222,6 +226,10 @@ export async function listAvailableRingtones(): Promise<{ items: RingtoneItem[];
 /** 试听指定铃声（支持系统 URI 与内置铃声）。 */
 export async function previewRingtoneItem(uri: string): Promise<void> {
   stopRingtone();
+  if (previewStopTimer !== null) {
+    window.clearTimeout(previewStopTimer);
+    previewStopTimer = null;
+  }
   if (Capacitor.isNativePlatform() && NativeAlarm.previewRingtone && !uri.startsWith('builtin:')) {
     try {
       await NativeAlarm.previewRingtone({ uri });
@@ -231,7 +239,10 @@ export async function previewRingtoneItem(uri: string): Promise<void> {
     }
   }
   startRingtone();
-  window.setTimeout(stopRingtone, 2200);
+  previewStopTimer = window.setTimeout(() => {
+    stopRingtone();
+    previewStopTimer = null;
+  }, 2200);
 }
 
 /** 停止铃声试听。 */
@@ -355,21 +366,24 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
   for (const a of alarms) {
     const isActive = (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false;
     const startMs = new Date(a.remind_at).getTime();
+    if (Number.isNaN(startMs)) continue;
     const isWakeUp = a.title.includes('起床');
     const leadMin = a.lead_minutes !== undefined ? a.lead_minutes : isWakeUp ? 0 : 10;
     const prepMs = startMs - leadMin * 60000;
-    const prepId = a.id * 10 + 1;
+    const safeId = Math.abs(Math.floor(a.id)) % 100000000;
+    const mainId = safeId * 2;
+    const prepId = safeId * 2 + 1;
 
     try {
       // 1. 准点正式开始闹钟
       if (isActive && startMs > now) {
         await NativeAlarm.scheduleNativeAlarm({
-          id: a.id,
+          id: mainId,
           title: a.title,
           triggerAtMs: startMs,
         });
       } else {
-        await NativeAlarm.cancelNativeAlarm({ id: a.id });
+        await NativeAlarm.cancelNativeAlarm({ id: mainId });
       }
 
       // 2. 提前准备提醒闹钟（如提前 10 分钟提醒出车/备菜/打包）
@@ -402,19 +416,23 @@ export async function scheduleTestAlarm5Sec(): Promise<boolean> {
       });
       return true;
     } catch {
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: 999999,
-            title: '⏰ 小满生活闹铃测试',
-            body: '如果你看到并听到了这条提醒，说明手机闹铃权限已正常！',
-            schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
-            channelId: 'strong_alarm_v2',
-            actionTypeId: 'ALARM_ACTIONS',
-          },
-        ],
-      });
-      return true;
+      try {
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: 999999,
+              title: '⏰ 小满生活闹铃测试',
+              body: '如果你看到并听到了这条提醒，说明手机闹铃权限已正常！',
+              schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
+              channelId: 'strong_alarm_v2',
+              actionTypeId: 'ALARM_ACTIONS',
+            },
+          ],
+        });
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
 

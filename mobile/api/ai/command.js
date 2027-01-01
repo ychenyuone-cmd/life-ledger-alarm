@@ -45,7 +45,11 @@ export default function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ detail: 'Method not allowed' });
   }
-  const text = (req.body?.text || '').trim();
+  const rawText = req.body?.text;
+  if (typeof rawText !== 'string') {
+    return res.status(400).json({ detail: '请输入有效文本指令' });
+  }
+  const text = rawText.trim().slice(0, 300);
   if (!text) {
     return res.status(400).json({ detail: '请输入指令内容' });
   }
@@ -101,10 +105,14 @@ export default function handler(req, res) {
         : text.includes('还')
           ? 'bill'
           : 'general';
-    const d = new Date(Date.now() + 8 * 3600 * 1000 + 30 * 60000);
+    const nowBjt = Date.now() + 8 * 3600 * 1000;
+    const d = new Date(nowBjt + 30 * 60000);
     const m = text.match(/(\d{1,2})[点:：](\d{1,2})?/);
     if (m) {
       d.setUTCHours(Math.min(23, Number(m[1])), m[2] ? Math.min(59, Number(m[2])) : 0, 0, 0);
+      if (d.getTime() <= nowBjt) {
+        d.setUTCDate(d.getUTCDate() + 1);
+      }
     }
     const pad = (n) => String(n).padStart(2, '0');
     const remind_at = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:00`;

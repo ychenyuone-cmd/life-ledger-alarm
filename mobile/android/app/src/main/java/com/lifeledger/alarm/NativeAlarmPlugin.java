@@ -37,6 +37,14 @@ public class NativeAlarmPlugin extends Plugin {
     private static final String KEY_RINGTONE_NAME = "alarm_ringtone_name";
     private static final String KEY_VIBRATE = "alarm_vibrate";
     private android.media.MediaPlayer previewPlayer;
+    private final java.util.concurrent.ExecutorService bgExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void handleOnDestroy() {
+        stopPreviewInternal();
+        bgExecutor.shutdownNow();
+        super.handleOnDestroy();
+    }
 
     @PluginMethod
     public void stopActiveAlarm(PluginCall call) {
@@ -45,7 +53,14 @@ public class NativeAlarmPlugin extends Plugin {
             AlarmSoundService.forceStop(ctx);
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.cancelAll();
+                // 仅清除响铃弹窗通知，保留常驻守护通知 39999
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
+                        if (sbn.getId() != 39999) {
+                            nm.cancel(sbn.getId());
+                        }
+                    }
+                }
             }
             call.resolve();
         } catch (Throwable t) {
@@ -86,56 +101,58 @@ public class NativeAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void listSystemRingtones(PluginCall call) {
-        try {
-            Context ctx = getContext();
-            org.json.JSONArray arr = new org.json.JSONArray();
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            int[] types = new int[]{
-                    RingtoneManager.TYPE_ALARM,
-                    RingtoneManager.TYPE_RINGTONE,
-                    RingtoneManager.TYPE_NOTIFICATION
-            };
+        bgExecutor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                org.json.JSONArray arr = new org.json.JSONArray();
+                java.util.Set<String> seen = new java.util.HashSet<>();
+                int[] types = new int[]{
+                        RingtoneManager.TYPE_ALARM,
+                        RingtoneManager.TYPE_RINGTONE,
+                        RingtoneManager.TYPE_NOTIFICATION
+                };
 
-            for (int type : types) {
-                RingtoneManager rm = new RingtoneManager(ctx);
-                rm.setType(type);
-                android.database.Cursor cursor = null;
-                try {
-                    cursor = rm.getCursor();
-                    if (cursor != null) {
-                        while (cursor.moveToNext()) {
-                            String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
-                            Uri uri = rm.getRingtoneUri(cursor.getPosition());
-                            if (uri != null && !seen.contains(uri.toString())) {
-                                seen.add(uri.toString());
-                                org.json.JSONObject item = new org.json.JSONObject();
-                                item.put("name", title != null ? title : "系统铃声");
-                                item.put("uri", uri.toString());
-                                arr.put(item);
+                for (int type : types) {
+                    RingtoneManager rm = new RingtoneManager(ctx);
+                    rm.setType(type);
+                    android.database.Cursor cursor = null;
+                    try {
+                        cursor = rm.getCursor();
+                        if (cursor != null) {
+                            while (cursor.moveToNext()) {
+                                String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                                Uri uri = rm.getRingtoneUri(cursor.getPosition());
+                                if (uri != null && !seen.contains(uri.toString())) {
+                                    seen.add(uri.toString());
+                                    org.json.JSONObject item = new org.json.JSONObject();
+                                    item.put("name", title != null ? title : "系统铃声");
+                                    item.put("uri", uri.toString());
+                                    arr.put(item);
+                                }
+                                if (arr.length() >= 45) break;
                             }
-                            if (arr.length() >= 45) break;
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (cursor != null) {
+                            try {
+                                cursor.close();
+                            } catch (Throwable ignored) {
+                            }
                         }
                     }
-                } catch (Throwable ignored) {
-                } finally {
-                    if (cursor != null) {
-                        try {
-                            cursor.close();
-                        } catch (Throwable ignored) {
-                        }
-                    }
+                    if (arr.length() >= 45) break;
                 }
-                if (arr.length() >= 45) break;
-            }
 
-            JSObject ret = new JSObject();
-            ret.put("items", new com.getcapacitor.JSArray(arr.toString()));
-            call.resolve(ret);
-        } catch (Throwable t) {
-            JSObject ret = new JSObject();
-            ret.put("items", new com.getcapacitor.JSArray());
-            call.resolve(ret);
-        }
+                JSObject ret = new JSObject();
+                ret.put("items", new com.getcapacitor.JSArray(arr.toString()));
+                call.resolve(ret);
+            } catch (Throwable t) {
+                JSObject ret = new JSObject();
+                ret.put("items", new com.getcapacitor.JSArray());
+                call.resolve(ret);
+            }
+        });
     }
 
     @PluginMethod
@@ -177,10 +194,20 @@ public class NativeAlarmPlugin extends Plugin {
                             .build()
             );
             previewPlayer.setLooping(false);
-            previewPlayer.prepare();
-            previewPlayer.start();
+            previewPlayer.setOnPreparedListener(mp -> {
+                try {
+                    mp.start();
+                } catch (Throwable ignored) {
+                }
+            });
+            previewPlayer.setOnErrorListener((mp, what, extra) -> {
+                stopPreviewInternal();
+                return true;
+            });
+            previewPlayer.prepareAsync();
             call.resolve();
         } catch (Throwable t) {
+            stopPreviewInternal();
             call.resolve();
         }
     }

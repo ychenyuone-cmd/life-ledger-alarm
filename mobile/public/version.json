@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.12",
-  "apkVersion": "1.9.5",
+  "webVersion": "v0.9.13",
+  "apkVersion": "1.9.6",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "修复 1.9.5/v0.9.12：彻底修复点延迟10分钟后因lead_minutes未清零及异步刷新导致的重复响铃，原生服务升级0ms强停"
+  "notes": "修复 1.9.6/v0.9.13：全量审计并修复不接受需点两次、记一笔按钮被误禁用、PendingIntent冲突、MediaPlayer泄漏及主线程阻塞隐患"
 }
