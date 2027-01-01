@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.7';
+const APP_VERSION = 'v0.9.8';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2651,17 +2651,17 @@ export default function App() {
                   void stopPreviewRingtone();
                   void pickAlarmRingtone().then((res) => {
                     if (res) {
-                      setRingtoneName(res.name || '自定义铃声');
+                      setRingtoneName(res.name || '自定义音频');
                       setRingtoneUri(res.uri || '');
                       setShowRingtoneModal(false);
                       showToast(`已设为：${res.name}`);
                     } else {
-                      showToast('未获取到系统铃声选择器，请直接在下方列表中试听选择');
+                      showToast('请更新至 1.9.4 安装包，或直接在下方列表选择');
                     }
                   });
                 }}
               >
-                更多系统铃声
+                选本地音乐
               </button>
             </div>
             {!ringtoneHasNative && (

@@ -90,43 +90,44 @@ public class NativeAlarmPlugin extends Plugin {
     public void listSystemRingtones(PluginCall call) {
         try {
             Context ctx = getContext();
-            RingtoneManager rm = new RingtoneManager(ctx);
-            rm.setType(RingtoneManager.TYPE_ALARM);
-            android.database.Cursor cursor = rm.getCursor();
             org.json.JSONArray arr = new org.json.JSONArray();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            int[] types = new int[]{
+                    RingtoneManager.TYPE_ALARM,
+                    RingtoneManager.TYPE_RINGTONE,
+                    RingtoneManager.TYPE_NOTIFICATION
+            };
 
-            if (cursor != null) {
-                while (cursor.moveToNext()) {
-                    String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
-                    Uri uri = rm.getRingtoneUri(cursor.getPosition());
-                    if (uri != null) {
-                        org.json.JSONObject item = new org.json.JSONObject();
-                        item.put("name", title != null ? title : "系统闹铃");
-                        item.put("uri", uri.toString());
-                        arr.put(item);
-                    }
-                    if (arr.length() >= 30) break;
-                }
-            }
-
-            // 若 TYPE_ALARM 为空，补充 TYPE_RINGTONE
-            if (arr.length() == 0) {
-                RingtoneManager rm2 = new RingtoneManager(ctx);
-                rm2.setType(RingtoneManager.TYPE_RINGTONE);
-                android.database.Cursor c2 = rm2.getCursor();
-                if (c2 != null) {
-                    while (c2.moveToNext()) {
-                        String title = c2.getString(RingtoneManager.TITLE_COLUMN_INDEX);
-                        Uri uri = rm2.getRingtoneUri(c2.getPosition());
-                        if (uri != null) {
-                            org.json.JSONObject item = new org.json.JSONObject();
-                            item.put("name", title != null ? title : "系统铃声");
-                            item.put("uri", uri.toString());
-                            arr.put(item);
+            for (int type : types) {
+                RingtoneManager rm = new RingtoneManager(ctx);
+                rm.setType(type);
+                android.database.Cursor cursor = null;
+                try {
+                    cursor = rm.getCursor();
+                    if (cursor != null) {
+                        while (cursor.moveToNext()) {
+                            String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                            Uri uri = rm.getRingtoneUri(cursor.getPosition());
+                            if (uri != null && !seen.contains(uri.toString())) {
+                                seen.add(uri.toString());
+                                org.json.JSONObject item = new org.json.JSONObject();
+                                item.put("name", title != null ? title : "系统铃声");
+                                item.put("uri", uri.toString());
+                                arr.put(item);
+                            }
+                            if (arr.length() >= 45) break;
                         }
-                        if (arr.length() >= 20) break;
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (cursor != null) {
+                        try {
+                            cursor.close();
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
+                if (arr.length() >= 45) break;
             }
 
             JSObject ret = new JSObject();
@@ -250,23 +251,13 @@ public class NativeAlarmPlugin extends Plugin {
     @PluginMethod
     public void pickAlarmRingtone(PluginCall call) {
         try {
-            Context ctx = getContext();
-            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String currentUriStr = sp.getString(KEY_RINGTONE_URI, "");
-            Uri existingUri = (currentUriStr != null && !currentUriStr.isEmpty())
-                    ? Uri.parse(currentUriStr)
-                    : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-
-            Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
-            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM);
-            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "选择小满生活闹铃声");
-            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
-            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
-            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri);
-
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("audio/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(call, intent, "handleRingtoneResult");
         } catch (Throwable t) {
-            call.reject("无法打开系统铃声选择器: " + t.getMessage());
+            call.reject("无法打开音频文件选择器: " + t.getMessage());
         }
     }
 
@@ -274,33 +265,40 @@ public class NativeAlarmPlugin extends Plugin {
     private void handleRingtoneResult(PluginCall call, ActivityResult result) {
         if (call == null) return;
         try {
-            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
                 call.reject("cancelled");
                 return;
             }
-            Uri uri = result.getData().getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            Uri uri = result.getData().getData();
             Context ctx = getContext();
-            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            try {
+                ctx.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {
+            }
 
-            String uriStr = uri != null ? uri.toString() : "";
-            String name = "系统默认闹钟铃声";
-            if (uri != null) {
-                Ringtone rt = RingtoneManager.getRingtone(ctx, uri);
-                if (rt != null) {
-                    String title = rt.getTitle(ctx);
-                    if (title != null && !title.isEmpty()) {
-                        name = title;
+            String name = "自定义音频";
+            try (android.database.Cursor c = ctx.getContentResolver().query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) {
+                        String disp = c.getString(idx);
+                        if (disp != null && !disp.isEmpty()) {
+                            name = disp.replaceFirst("\\.[^.]+$", "");
+                        }
                     }
                 }
+            } catch (Throwable ignored) {
             }
-            sp.edit().putString(KEY_RINGTONE_URI, uriStr).putString(KEY_RINGTONE_NAME, name).apply();
+
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putString(KEY_RINGTONE_URI, uri.toString()).putString(KEY_RINGTONE_NAME, name).apply();
 
             JSObject ret = new JSObject();
-            ret.put("uri", uriStr);
+            ret.put("uri", uri.toString());
             ret.put("name", name);
             call.resolve(ret);
         } catch (Throwable t) {
-            call.reject("读取铃声失败: " + t.getMessage());
+            call.reject("读取音频失败: " + t.getMessage());
         }
     }
 
