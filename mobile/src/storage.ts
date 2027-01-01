@@ -306,7 +306,7 @@ export const store = {
       priority: data.priority || (data.task_type === 'bill' ? 'high' : 'medium'),
       subtasks: data.subtasks || [],
       remind_enabled: data.remind_enabled ?? true,
-      lead_minutes: data.lead_minutes ?? 0,
+      lead_minutes: data.lead_minutes ?? (data.title.includes('起床') ? 0 : 10),
       remind_at: startIso,
       end_at: endIso,
       status: 'pending',

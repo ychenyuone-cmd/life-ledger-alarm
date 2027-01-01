@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.3';
+const APP_VERSION = 'v0.9.4';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -169,7 +169,7 @@ export default function App() {
   const [alarmEndTime, setAlarmEndTime] = useState(() => offsetLocalIso(60));
   const [alarmSnooze, setAlarmSnooze] = useState(10);
   const [alarmRemind, setAlarmRemind] = useState(true);
-  const [alarmLead, setAlarmLead] = useState(0);
+  const [alarmLead, setAlarmLead] = useState(10);
   const [alarmAmount, setAlarmAmount] = useState('');
   const [alarmSubtasks, setAlarmSubtasks] = useState<Array<{ id: string; title: string; done: boolean }>>([]);
 
@@ -973,7 +973,7 @@ export default function App() {
               }}
             >
               <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--primary)' }}>
-                后台 AI 今日简报
+                今日生活管家贴士
               </div>
               {dailyBrief.insights.map((line, i) => (
                 <div key={i}>• {line}</div>
@@ -1053,7 +1053,7 @@ export default function App() {
                   })
                 }
               >
-                <Sparkles size={14} color="var(--primary)" /> 一键排全天
+                <Sparkles size={14} color="var(--primary)" /> 一键排满今日
               </button>
             ) : (
               <button
@@ -1066,7 +1066,7 @@ export default function App() {
                   })
                 }
               >
-                清空重排
+                重新规划
               </button>
             )}
           </div>
@@ -1119,9 +1119,9 @@ export default function App() {
                     }}
                   >
                     {isRunning
-                      ? '🎯 当前任务重点提醒 · 正在进行'
+                      ? '🎯 当前重点 · 正在进行中'
                       : isLate
-                        ? '⏰ 当前任务 · 已到点待处理'
+                        ? '⏰ 当前重点 · 已到点待处理'
                         : `⏭ 即将开始 · ${countdownLabel}`}
                   </span>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
@@ -1157,8 +1157,8 @@ export default function App() {
 
           {activeAlarms.length === 0 && finishedAlarms.length === 0 ? (
             <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
-              当前视图暂无安排～<br />
-              点击右上角 <strong>+ 新建</strong>，或上方输入 <strong>“安排今天日常”</strong> 立即生成午晚高峰跑单与特产代销计划！
+              今天还没有安排日程～<br />
+              点右上角 <strong>+ 新建</strong>，或点上方 <strong>一键排满今日</strong> 生成起居、跑单与副业时间表！
             </div>
           ) : (
             <div className="timeline-wrapper">
@@ -1225,7 +1225,11 @@ export default function App() {
                                   {scene.label}
                                 </span>
                                 <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                                  {alarm.remind_enabled === false ? '🔕 静音' : '🔔 闹铃'}
+                                  {alarm.remind_enabled === false
+                                    ? '🔕 静音'
+                                    : (alarm.lead_minutes ?? (alarm.title.includes('起床') ? 0 : 10)) > 0
+                                      ? `🔔 提前${alarm.lead_minutes ?? 10}分+准点`
+                                      : '🔔 准点响'}
                                 </span>
                               </div>
                               <div style={{ fontSize: 15.5, fontWeight: 700, lineHeight: 1.35 }}>
@@ -3438,17 +3442,8 @@ export default function App() {
               value={alarmDesc}
               onChange={(e) => setAlarmDesc(e.target.value)}
             />
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>响铃提醒</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>闹铃与提前准备提醒</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
-              <button
-                className={`chip ${alarmRemind && alarmLead === 0 ? 'selected' : ''}`}
-                onClick={() => {
-                  setAlarmRemind(true);
-                  setAlarmLead(0);
-                }}
-              >
-                🔔 准点响铃
-              </button>
               <button
                 className={`chip ${alarmRemind && alarmLead === 10 ? 'selected' : ''}`}
                 onClick={() => {
@@ -3456,7 +3451,25 @@ export default function App() {
                   setAlarmLead(10);
                 }}
               >
-                🔔 提前10m
+                🔔 提前10分准备+准点
+              </button>
+              <button
+                className={`chip ${alarmRemind && alarmLead === 15 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAlarmRemind(true);
+                  setAlarmLead(15);
+                }}
+              >
+                🔔 提前15分准备
+              </button>
+              <button
+                className={`chip ${alarmRemind && alarmLead === 0 ? 'selected' : ''}`}
+                onClick={() => {
+                  setAlarmRemind(true);
+                  setAlarmLead(0);
+                }}
+              >
+                🔔 仅准点响铃
               </button>
               <button
                 className={`chip ${!alarmRemind ? 'selected' : ''}`}

@@ -339,24 +339,40 @@ export async function requestOrOpenAlarmPermission(type: AlarmPermissionKey): Pr
   }
 }
 
-/** 将未完成的日程同步到 Android 原生闹钟引擎（AlarmManager.setAlarmClock 持续响铃）。 */
+/** 将未完成的日程同步到 Android 原生闹钟引擎（提前准备提醒 + 准点开始双闹钟守护）。 */
 export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
 
   const now = Date.now();
   for (const a of alarms) {
     const isActive = (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false;
-    const leadMs = (a.lead_minutes || 0) * 60000;
-    const targetMs = new Date(a.remind_at).getTime() - leadMs;
+    const startMs = new Date(a.remind_at).getTime();
+    const isWakeUp = a.title.includes('起床');
+    const leadMin = a.lead_minutes !== undefined ? a.lead_minutes : isWakeUp ? 0 : 10;
+    const prepMs = startMs - leadMin * 60000;
+    const prepId = a.id * 10 + 1;
+
     try {
-      if (isActive && targetMs > now) {
+      // 1. 准点正式开始闹钟
+      if (isActive && startMs > now) {
         await NativeAlarm.scheduleNativeAlarm({
           id: a.id,
           title: a.title,
-          triggerAtMs: targetMs,
+          triggerAtMs: startMs,
         });
       } else {
         await NativeAlarm.cancelNativeAlarm({ id: a.id });
+      }
+
+      // 2. 提前准备提醒闹钟（如提前 10 分钟提醒出车/备菜/打包）
+      if (isActive && leadMin > 0 && prepMs > now) {
+        await NativeAlarm.scheduleNativeAlarm({
+          id: prepId,
+          title: `还有 ${leadMin} 分钟开始 · 请准备：${a.title}`,
+          triggerAtMs: prepMs,
+        });
+      } else {
+        await NativeAlarm.cancelNativeAlarm({ id: prepId });
       }
     } catch {
       // 兼容旧版壳
