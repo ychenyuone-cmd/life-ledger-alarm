@@ -367,20 +367,55 @@ export const store = {
     saveLocal(db);
   },
 
-  async snoozeAlarm(id: number, minutes?: number): Promise<void> {
+  async snoozeAlarm(id: number, minutes?: number): Promise<{ shiftedCount: number }> {
     if (getRunMode() === 'online' && isCustomBackend()) {
       await api.snoozeAlarm(id, minutes);
-      return;
+      return { shiftedCount: 0 };
     }
     const db = loadLocal();
     const alarm = db.alarms.find((a) => a.id === id);
-    if (!alarm) return;
-    const delay = minutes ?? alarm.snooze_minutes;
-    const d = new Date(Date.now() + delay * 60000);
+    if (!alarm) return { shiftedCount: 0 };
+
+    const toIso = (ms: number) => {
+      const dt = new Date(ms);
+      return new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    };
+
+    const delay = minutes ?? alarm.snooze_minutes ?? 10;
+    const oldStart = new Date(alarm.remind_at).getTime();
+    const oldEnd = alarm.end_at ? new Date(alarm.end_at).getTime() : oldStart + 30 * 60000;
+    const durationMs = !Number.isNaN(oldStart) && !Number.isNaN(oldEnd) && oldEnd > oldStart
+      ? oldEnd - oldStart
+      : 30 * 60000;
+
+    const newStartMs = Date.now() + delay * 60000;
+    const newEndMs = newStartMs + durationMs;
+
     alarm.status = 'snoozed';
     alarm.remind_count += 1;
-    alarm.remind_at = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    alarm.remind_at = toIso(newStartMs);
+    alarm.end_at = toIso(newEndMs);
+
+    // 若延迟后与紧接着的下一项任务时段重叠，自动顺延冲突的下一项（含起床赖床顺延早间安排）
+    let shiftedCount = 0;
+    const nextCandidates = db.alarms
+      .filter((other) => other.id !== id && (other.status === 'pending' || other.status === 'snoozed'))
+      .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+
+    for (const nextItem of nextCandidates) {
+      const sB = new Date(nextItem.remind_at).getTime();
+      const eB = nextItem.end_at ? new Date(nextItem.end_at).getTime() : sB + 30 * 60000;
+      if (sB < newEndMs && eB > newStartMs) {
+        const durB = eB > sB ? eB - sB : 30 * 60000;
+        nextItem.remind_at = toIso(newEndMs);
+        nextItem.end_at = toIso(newEndMs + durB);
+        shiftedCount += 1;
+        break; // 按规则：当前任务变动只自动顺延冲突的下一项
+      }
+    }
+
     saveLocal(db);
+    return { shiftedCount };
   },
 
   async deleteAlarm(id: number): Promise<void> {

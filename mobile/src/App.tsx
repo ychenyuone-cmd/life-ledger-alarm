@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.4';
+const APP_VERSION = 'v0.8.5';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2017,16 +2017,31 @@ export default function App() {
         </button>
       </nav>
 
-      {/* 到点开始提示全屏弹窗（带：先填上一任务结果） */}
-      {ringingAlarm && (
+      {/* 到点开始提示全屏弹窗（明确询问：接受 / 延迟[起床对应赖床顺延] / 不接受） */}
+      {ringingAlarm && (() => {
+        const isWakeUp = ringingAlarm.title.includes('起床');
+        const handleSnoozeChoice = (mins: number) => {
+          stopRingtone();
+          const id = ringingAlarm.id;
+          setRingingAlarm(null);
+          void store.snoozeAlarm(id, mins).then((res) => {
+            showToast(
+              res.shiftedCount > 0
+                ? `${isWakeUp ? '已延迟起床' : '已延迟'} ${mins} 分钟，并自动顺延了冲突的下一项`
+                : `${isWakeUp ? '已延迟起床' : '已延迟'} ${mins} 分钟再响`,
+            );
+            void refreshAll();
+          });
+        };
+        return (
         <div className="alarm-ring-overlay">
-          <BellRing size={52} color="#dc2626" />
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginTop: 10 }}>
-            新日程开始提示
+          <BellRing size={52} color={isWakeUp ? '#ea580c' : '#2563eb'} />
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: isWakeUp ? 'var(--orange)' : 'var(--primary)', marginTop: 10 }}>
+            {isWakeUp ? '☀️ 起床闹铃 · 准备起床吗？' : '⏰ 日程到点 · 是否接受开始？'}
           </div>
           <h2 style={{ margin: '6px 0 8px', fontSize: 23 }}>{ringingAlarm.title}</h2>
           <p style={{ color: 'var(--muted)', margin: '0 0 18px', fontSize: 13.5 }}>
-            {ringingAlarm.description || '到点开始啦！'}
+            {ringingAlarm.description || (isWakeUp ? '新的一天开始了，点击下方选择起床或再睡一会儿' : '请确认是否现在接受并开始本项日程')}
           </p>
 
           {previousUnfilledAlarm && (
@@ -2065,50 +2080,96 @@ export default function App() {
                 style={{ width: '100%', marginTop: 8, padding: 9 }}
                 onClick={() => void handleSavePrevResult(previousUnfilledAlarm)}
               >
-                保存上一项结果并开始本项
+                保存上一项结果并继续
               </button>
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 310 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 320 }}>
             <button
               className="btn btn-green"
-              style={{ padding: 13, fontSize: 15.5 }}
-              onClick={() => openSmartComplete(ringingAlarm)}
-            >
-              <CheckCircle2 size={18} /> 开始 / 立即执行本项
-            </button>
-            <button
-              className="btn btn-orange"
               style={{ padding: 14, fontSize: 16 }}
               onClick={() => {
                 stopRingtone();
-                setRingingAlarm(null);
-                void store.snoozeAlarm(ringingAlarm.id, 10).then(refreshAll);
+                if (isWakeUp) {
+                  const id = ringingAlarm.id;
+                  setRingingAlarm(null);
+                  void store.completeAlarm(id, { note: '已按时起床' }).then(() => {
+                    showToast('☀️ 已起床，元气满满开启今天！');
+                    void refreshAll();
+                  });
+                } else if (ringingAlarm.task_type === 'grocery' || ringingAlarm.task_type === 'meal') {
+                  openSmartComplete(ringingAlarm);
+                } else {
+                  setDismissedIds((prev) => [...prev, ringingAlarm.id]);
+                  setRingingAlarm(null);
+                  showToast(`已接受「${ringingAlarm.title}」，开始执行中`);
+                }
               }}
             >
-              推迟 10 分钟再响
+              <CheckCircle2 size={18} />
+              {isWakeUp ? '接受：已起床，开启今日' : '接受，开始执行'}
             </button>
+
             <button
-              className="btn btn-soft"
-              style={{ padding: 13, fontSize: 15 }}
-              onClick={() => openAdjustModal(ringingAlarm)}
+              className="btn btn-orange"
+              style={{ padding: 13, fontSize: 15.5 }}
+              onClick={() => handleSnoozeChoice(defaultSnooze)}
             >
-              正忙 / 不接受（改时间或改新日程）
+              {isWakeUp ? `😴 再睡 ${defaultSnooze} 分钟（延迟起床）` : `⏳ 延迟 ${defaultSnooze} 分钟开始`}
             </button>
+
+            <div className="chip-group" style={{ justifyContent: 'center', marginTop: 0, marginBottom: 2 }}>
+              {[5, 10, 15, 30].map((m) => (
+                <button
+                  key={m}
+                  className="chip"
+                  style={{ fontSize: 12, padding: '5px 10px' }}
+                  onClick={() => handleSnoozeChoice(m)}
+                >
+                  +{m}分
+                </button>
+              ))}
+            </div>
+
             <button
               className="btn btn-soft"
+              style={{ padding: 12, fontSize: 14.5 }}
               onClick={() => {
                 stopRingtone();
-                setDismissedIds((prev) => [...prev, ringingAlarm.id]);
+                const target = ringingAlarm;
                 setRingingAlarm(null);
+                const slotStart = (target.remind_at || '').slice(0, 16);
+                const slotEnd = (target.end_at || '').slice(0, 16);
+                const firstPendingSub = (target.subtasks || []).find((st) => !st.done);
+                void store.skipAlarm(target.id).then(() => {
+                  if (slotStart) setAlarmTime(slotStart);
+                  if (slotEnd) setAlarmEndTime(slotEnd);
+                  setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
+                  setShowAddAlarm(true);
+                  showToast(
+                    firstPendingSub
+                      ? `不接受原任务，已将子任务「${firstPendingSub.title}」转为新任务`
+                      : '已拒绝当前任务，请安排该时段新任务',
+                  );
+                  void refreshAll();
+                });
               }}
             >
-              先静音（保留未完成提醒）
+              不接受（改新任务 / 子任务转新任务）
+            </button>
+
+            <button
+              className="btn btn-soft"
+              style={{ fontSize: 13 }}
+              onClick={() => openAdjustModal(ringingAlarm)}
+            >
+              手动修改时间
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 身体档案抽屉 */}
       {showProfileModal && (
