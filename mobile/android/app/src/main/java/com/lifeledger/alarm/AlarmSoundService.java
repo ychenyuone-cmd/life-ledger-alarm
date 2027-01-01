@@ -86,7 +86,10 @@ public class AlarmSoundService extends Service {
     private void startSoundAndVibrate() {
         stopSoundAndVibrate();
         try {
-            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            android.content.SharedPreferences sp = getSharedPreferences("LifeLedgerAlarmPrefs", MODE_PRIVATE);
+            String customUri = sp.getString("alarm_ringtone_uri", "");
+            Uri uri = (customUri != null && !customUri.isEmpty()) ? Uri.parse(customUri) : null;
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
             if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
             mediaPlayer = new MediaPlayer();
@@ -104,8 +107,10 @@ public class AlarmSoundService extends Service {
         }
 
         try {
+            android.content.SharedPreferences sp = getSharedPreferences("LifeLedgerAlarmPrefs", MODE_PRIVATE);
+            boolean shouldVibrate = sp.getBoolean("alarm_vibrate", true);
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) {
+            if (shouldVibrate && vibrator != null) {
                 long[] pattern = {0, 600, 400};
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));

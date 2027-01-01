@@ -1,20 +1,26 @@
 package com.lifeledger.alarm;
 
+import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
@@ -26,11 +32,110 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "NativeAlarm")
 public class NativeAlarmPlugin extends Plugin {
 
+    private static final String PREFS_NAME = "LifeLedgerAlarmPrefs";
+    private static final String KEY_RINGTONE_URI = "alarm_ringtone_uri";
+    private static final String KEY_RINGTONE_NAME = "alarm_ringtone_name";
+    private static final String KEY_VIBRATE = "alarm_vibrate";
+
     private static int pendingFlags() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         }
         return PendingIntent.FLAG_UPDATE_CURRENT;
+    }
+
+    @PluginMethod
+    public void getRingtoneSettings(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String uriStr = sp.getString(KEY_RINGTONE_URI, "");
+            String name = sp.getString(KEY_RINGTONE_NAME, "系统默认闹钟铃声");
+            boolean vibrate = sp.getBoolean(KEY_VIBRATE, true);
+
+            JSObject ret = new JSObject();
+            ret.put("uri", uriStr);
+            ret.put("name", name);
+            ret.put("vibrate", vibrate);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("uri", "");
+            ret.put("name", "系统默认闹钟铃声");
+            ret.put("vibrate", true);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void setAlarmVibrate(PluginCall call) {
+        try {
+            boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putBoolean(KEY_VIBRATE, enabled).apply();
+            JSObject ret = new JSObject();
+            ret.put("vibrate", enabled);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            call.reject("保存震动设置失败");
+        }
+    }
+
+    @PluginMethod
+    public void pickAlarmRingtone(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String currentUriStr = sp.getString(KEY_RINGTONE_URI, "");
+            Uri existingUri = (currentUriStr != null && !currentUriStr.isEmpty())
+                    ? Uri.parse(currentUriStr)
+                    : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+
+            Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "选择小满生活闹铃声");
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri);
+
+            startActivityForResult(call, intent, "handleRingtoneResult");
+        } catch (Throwable t) {
+            call.reject("无法打开系统铃声选择器: " + t.getMessage());
+        }
+    }
+
+    @ActivityCallback
+    private void handleRingtoneResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        try {
+            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                call.reject("cancelled");
+                return;
+            }
+            Uri uri = result.getData().getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            Context ctx = getContext();
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+            String uriStr = uri != null ? uri.toString() : "";
+            String name = "系统默认闹钟铃声";
+            if (uri != null) {
+                Ringtone rt = RingtoneManager.getRingtone(ctx, uri);
+                if (rt != null) {
+                    String title = rt.getTitle(ctx);
+                    if (title != null && !title.isEmpty()) {
+                        name = title;
+                    }
+                }
+            }
+            sp.edit().putString(KEY_RINGTONE_URI, uriStr).putString(KEY_RINGTONE_NAME, name).apply();
+
+            JSObject ret = new JSObject();
+            ret.put("uri", uriStr);
+            ret.put("name", name);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            call.reject("读取铃声失败: " + t.getMessage());
+        }
     }
 
     @PluginMethod

@@ -39,9 +39,12 @@ import {
 } from './storage';
 import {
   getAlarmPermissionStatus,
+  getRingtoneSettings,
+  pickAlarmRingtone,
   requestAlarmPermissions,
   requestOrOpenAlarmPermission,
   scheduleTestAlarm5Sec,
+  setAlarmVibrate,
   setupNativeNotifications,
   startRingtone,
   stopRingtone,
@@ -55,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.0';
+const APP_VERSION = 'v0.8.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -103,6 +106,8 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const [permStatus, setPermStatus] = useState<AlarmPermissionStatus | null>(null);
+  const [ringtoneName, setRingtoneName] = useState('系统默认闹钟铃声');
+  const [ringtoneVibrate, setRingtoneVibrate] = useState(true);
 
   const [quickText, setQuickText] = useState('');
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null);
@@ -166,8 +171,10 @@ export default function App() {
   const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
 
   const refreshPermissions = useCallback(async () => {
-    const st = await getAlarmPermissionStatus();
+    const [st, rt] = await Promise.all([getAlarmPermissionStatus(), getRingtoneSettings()]);
     setPermStatus(st);
+    setRingtoneName(rt.name || '系统默认闹钟铃声');
+    setRingtoneVibrate(rt.vibrate);
   }, []);
 
   useEffect(() => {
@@ -1619,6 +1626,47 @@ export default function App() {
               );
             })}
 
+            <div style={{ borderTop: '1px solid var(--border)', marginTop: 10, paddingTop: 10 }}>
+              <div className="row-between" style={{ paddingBottom: 8 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>闹铃铃声</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{ringtoneName}</div>
+                </div>
+                <button
+                  className="btn btn-soft"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() =>
+                    void pickAlarmRingtone().then((res) => {
+                      if (res) {
+                        setRingtoneName(res.name || '自定义铃声');
+                        showToast(`闹铃铃声已设为：${res.name}`);
+                      }
+                    })
+                  }
+                >
+                  更换铃声
+                </button>
+              </div>
+              <div className="row-between" style={{ paddingBottom: 4 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>响铃时震动</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>配合闹钟铃声同步强力震动</div>
+                </div>
+                <button
+                  className={`btn ${ringtoneVibrate ? 'btn-green' : 'btn-soft'}`}
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() =>
+                    void setAlarmVibrate(!ringtoneVibrate).then((v) => {
+                      setRingtoneVibrate(v);
+                      showToast(v ? '已开启闹铃震动' : '已关闭闹铃震动');
+                    })
+                  }
+                >
+                  {ringtoneVibrate ? '已开启' : '已关闭'}
+                </button>
+              </div>
+            </div>
+
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>默认推迟时间</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
               {[5, 10, 15, 30].map((m) => (
@@ -2347,7 +2395,25 @@ export default function App() {
                   })
                 }
               >
-                不接受本次
+                仅不接受
+              </button>
+              <button
+                className="btn btn-orange"
+                onClick={() => {
+                  const slotStart = (adjustModalAlarm.remind_at || '').slice(0, 16);
+                  const slotEnd = (adjustModalAlarm.end_at || '').slice(0, 16);
+                  void store.skipAlarm(adjustModalAlarm.id).then(() => {
+                    setAdjustModalAlarm(null);
+                    if (slotStart) setAlarmTime(slotStart);
+                    if (slotEnd) setAlarmEndTime(slotEnd);
+                    setAlarmTitle('');
+                    setShowAddAlarm(true);
+                    showToast('已取消原安排，请填写该时段新任务');
+                    void refreshAll();
+                  });
+                }}
+              >
+                不接受并改新任务
               </button>
               <button
                 className="btn btn-danger-soft"

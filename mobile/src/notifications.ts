@@ -11,11 +11,20 @@ export type AlarmPermissionKey =
 
 export type AlarmPermissionStatus = Record<AlarmPermissionKey, boolean>;
 
+export type RingtoneSettings = {
+  uri: string;
+  name: string;
+  vibrate: boolean;
+};
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
   getPermissionStatus?(): Promise<AlarmPermissionStatus>;
   openPermissionSettings?(opts: { type: AlarmPermissionKey }): Promise<void>;
+  getRingtoneSettings?(): Promise<RingtoneSettings>;
+  pickAlarmRingtone?(): Promise<{ uri: string; name: string }>;
+  setAlarmVibrate?(opts: { enabled: boolean }): Promise<{ vibrate: boolean }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -122,6 +131,47 @@ export async function setupNativeNotifications(
       void onAction(event.actionId, alarmId);
     }
   });
+}
+
+/** 读取当前闹钟铃声与震动配置。 */
+export async function getRingtoneSettings(): Promise<RingtoneSettings> {
+  const fallback: RingtoneSettings = { uri: '', name: '系统默认闹钟铃声', vibrate: true };
+  if (!Capacitor.isNativePlatform()) return fallback;
+  try {
+    if (NativeAlarm.getRingtoneSettings) {
+      return await NativeAlarm.getRingtoneSettings();
+    }
+  } catch {
+    // 兼容旧壳
+  }
+  return fallback;
+}
+
+/** 唤起系统原生铃声选择器挑选闹铃声音。 */
+export async function pickAlarmRingtone(): Promise<{ uri: string; name: string } | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    if (NativeAlarm.pickAlarmRingtone) {
+      return await NativeAlarm.pickAlarmRingtone();
+    }
+  } catch {
+    // 用户取消或旧版壳不支持
+  }
+  return null;
+}
+
+/** 设置闹铃响起时是否震动。 */
+export async function setAlarmVibrate(enabled: boolean): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return enabled;
+  try {
+    if (NativeAlarm.setAlarmVibrate) {
+      const res = await NativeAlarm.setAlarmVibrate({ enabled });
+      return res.vibrate;
+    }
+  } catch {
+    // 兼容旧壳
+  }
+  return enabled;
 }
 
 /** 查询 Android 原生闹铃所需的 5 项权限状态（Web 端默认返回全 true）。 */
