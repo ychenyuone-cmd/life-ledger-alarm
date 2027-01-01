@@ -143,11 +143,11 @@ function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['target
 export function getRunMode(): AppRunMode {
   const saved = localStorage.getItem(MODE_KEY);
   if (saved === 'local' || saved === 'online') return saved;
-  // 未手动填写后端 API 地址时（含原生 APK 与 Vercel 静态托管），默认使用纯本地模式
-  if (!getApiBase()) {
-    return 'local';
-  }
   return 'online';
+}
+
+function isCustomBackend(): boolean {
+  return Boolean(getApiBase());
 }
 
 export function setRunMode(mode: AppRunMode): void {
@@ -163,7 +163,7 @@ const nowIso = () => new Date().toISOString().slice(0, 19);
 /** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
 export const store = {
   async getSummary(month: string): Promise<LedgerSummary> {
-    if (getRunMode() === 'online') return api.getSummary(month);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.getSummary(month);
     const db = loadLocal();
     const txs = db.transactions.filter((t) => t.tx_time.startsWith(month));
     const total_expense = txs.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
@@ -189,7 +189,7 @@ export const store = {
   },
 
   async setBudget(limit_amount: number, month: string): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.setBudget(limit_amount, month);
       return;
     }
@@ -199,7 +199,7 @@ export const store = {
   },
 
   async listTransactions(month: string): Promise<Transaction[]> {
-    if (getRunMode() === 'online') return api.listTransactions(month);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.listTransactions(month);
     const db = loadLocal();
     return db.transactions.filter((t) => t.tx_time.startsWith(month));
   },
@@ -211,7 +211,7 @@ export const store = {
     account?: string;
     note?: string;
   }): Promise<Transaction> {
-    if (getRunMode() === 'online') return api.createTransaction(data);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.createTransaction(data);
     const db = loadLocal();
     const tx: Transaction = {
       id: db.nextId++,
@@ -229,7 +229,7 @@ export const store = {
   },
 
   async quickTransaction(text: string): Promise<Transaction> {
-    if (getRunMode() === 'online') return api.quickTransaction(text);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.quickTransaction(text);
     const match = text.match(/(\d+(?:\.\d{1,2})?)/);
     if (!match) throw new Error('未能识别金额，例如：跑单赚了180');
     const amount = Number(match[1]);
@@ -272,13 +272,13 @@ export const store = {
     source?: string;
     auto_complete_task?: boolean;
   }): Promise<{ transaction: Transaction; matched_alarm: AlarmItem | null }> {
-    if (getRunMode() === 'online') return api.autoIngestTransaction(data);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.autoIngestTransaction(data);
     const tx = await this.quickTransaction(data.raw_text);
     return { transaction: tx, matched_alarm: null };
   },
 
   async deleteTransaction(id: number): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.deleteTransaction(id);
       return;
     }
@@ -288,7 +288,7 @@ export const store = {
   },
 
   async listAlarms(): Promise<AlarmItem[]> {
-    if (getRunMode() === 'online') return api.listAlarms();
+    if (getRunMode() === 'online' && isCustomBackend()) return api.listAlarms();
     const db = loadLocal();
     return [...db.alarms].sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0));
   },
@@ -303,7 +303,7 @@ export const store = {
     tx_type?: 'expense' | 'income';
     category?: string;
   }): Promise<AlarmItem> {
-    if (getRunMode() === 'online') return api.createAlarm(data);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.createAlarm(data);
     const db = loadLocal();
     const alarm: AlarmItem = {
       id: db.nextId++,
@@ -329,7 +329,7 @@ export const store = {
     id: number,
     payload?: Parameters<typeof api.completeAlarm>[1],
   ): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.completeAlarm(id, payload);
       return;
     }
@@ -381,7 +381,7 @@ export const store = {
   },
 
   async snoozeAlarm(id: number, minutes?: number): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.snoozeAlarm(id, minutes);
       return;
     }
@@ -397,7 +397,7 @@ export const store = {
   },
 
   async deleteAlarm(id: number): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.deleteAlarm(id);
       return;
     }
@@ -407,12 +407,12 @@ export const store = {
   },
 
   async listPantry(): Promise<PantryItem[]> {
-    if (getRunMode() === 'online') return api.listPantry();
+    if (getRunMode() === 'online' && isCustomBackend()) return api.listPantry();
     return loadLocal().pantry;
   },
 
   async addPantry(name: string): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.addPantry(name);
       return;
     }
@@ -429,7 +429,7 @@ export const store = {
   },
 
   async consumePantry(id: number): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.consumePantry(id);
       return;
     }
@@ -439,13 +439,13 @@ export const store = {
   },
 
   async getProfile(): Promise<UserProfile> {
-    if (getRunMode() === 'online') return api.getProfile();
+    if (getRunMode() === 'online' && isCustomBackend()) return api.getProfile();
     const p = loadLocal().profile;
     return { ...p, targets: calcTargets(p) };
   },
 
   async updateProfile(data: Omit<UserProfile, 'targets'>): Promise<UserProfile> {
-    if (getRunMode() === 'online') return api.updateProfile(data);
+    if (getRunMode() === 'online' && isCustomBackend()) return api.updateProfile(data);
     const db = loadLocal();
     db.profile = data;
     saveLocal(db);
@@ -453,7 +453,7 @@ export const store = {
   },
 
   async getNutritionToday(): Promise<NutritionToday> {
-    if (getRunMode() === 'online') return api.getNutritionToday();
+    if (getRunMode() === 'online' && isCustomBackend()) return api.getNutritionToday();
     const db = loadLocal();
     const today = nowIso().slice(0, 10);
     const todayLogs = db.mealLogs.filter((l) => l.logged_at.startsWith(today));
@@ -483,7 +483,7 @@ export const store = {
   },
 
   async logMeal(data: Parameters<typeof api.logMeal>[0]): Promise<void> {
-    if (getRunMode() === 'online') {
+    if (getRunMode() === 'online' && isCustomBackend()) {
       await api.logMeal(data);
       return;
     }
@@ -515,19 +515,84 @@ export const store = {
   },
 
   async getDailyBrief(): Promise<DailyBrief> {
-    if (getRunMode() === 'online') return api.getDailyBrief();
+    if (getRunMode() === 'online') {
+      if (isCustomBackend()) return api.getDailyBrief();
+      try {
+        const db = loadLocal();
+        const nowStr = nowIso();
+        const overdueCount = db.alarms.filter((a) => a.status !== 'done' && a.remind_at <= nowStr).length;
+        const expiringNames = db.pantry
+          .filter((p) => p.days_left !== null && p.days_left !== undefined && p.days_left <= 3)
+          .map((p) => p.name);
+        const month = nowStr.slice(0, 7);
+        const totalExpense = db.transactions
+          .filter((t) => t.tx_type === 'expense' && t.tx_time.startsWith(month))
+          .reduce((s, t) => s + t.amount, 0);
+        const targets = calcTargets(db.profile);
+        const today = nowStr.slice(0, 10);
+        const todayLogs = db.mealLogs.filter((l) => l.logged_at.startsWith(today));
+        const proteinRatio = todayLogs.reduce((s, l) => s + l.protein_g, 0) / Math.max(1, targets.protein_g);
+        const veggieRatio = todayLogs.reduce((s, l) => s + l.veggies_g, 0) / Math.max(1, targets.veggies_g);
+
+        const res = await fetch('/api/ai/daily-brief', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            overdueCount,
+            expiringNames,
+            proteinRatio,
+            veggieRatio,
+            totalExpense,
+            budgetLimit: db.budgets[month] ?? null,
+          }),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          return (await res.json()) as DailyBrief;
+        }
+      } catch {
+        // 离线或弱网时无缝降级
+      }
+    }
     return {
       generated_at: nowIso(),
       mode: 'local-offline',
       overdue_count: 0,
       expiring_count: 0,
-      insights: ['当前为纯本地离线模式，所有数据保存在本机，切换「在线模式」可开启后台智能分析与跨端同步。'],
+      insights: ['当前为本地离线模式，所有数据保存在本机。'],
     };
   },
 
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
     const text = rawText.trim();
-    if (getRunMode() === 'online') return api.aiCommand(text);
+    if (getRunMode() === 'online') {
+      if (isCustomBackend()) return api.aiCommand(text);
+      try {
+        const res = await fetch('/api/ai/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          const data = (await res.json()) as {
+            action: string;
+            message: string;
+            alarms?: Array<{ title: string; description: string; task_type: TaskType; remind_at: string; tx_type?: 'income' | 'expense'; category?: string }>;
+            alarm?: { title: string; description: string; task_type: TaskType; remind_at: string };
+            transaction?: { tx_type: 'expense' | 'income'; amount: number; category: string; account: string; note: string };
+          };
+          if (data.action === 'plan_day' && data.alarms) {
+            for (const a of data.alarms) await this.createAlarm(a);
+          } else if (data.action === 'create_alarm' && data.alarm) {
+            await this.createAlarm(data.alarm);
+          } else if (data.action === 'transaction' && data.transaction) {
+            await this.createTransaction(data.transaction);
+          }
+          return { action: data.action, message: data.message };
+        }
+      } catch {
+        // 云端不可达时平滑降级到本地解析
+      }
+    }
 
     // 本地离线模式同样支持：午晚高峰跑单 + 特产一件代销 + 科学饮食全天规划
     if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
