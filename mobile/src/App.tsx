@@ -46,12 +46,12 @@ import {
   syncNativeAlarms,
 } from './notifications';
 
-const COMMON_GROCERIES = ['番茄', '鸡蛋', '牛肉', '西兰花', '鸡胸肉', '油麦菜', '鲈鱼', '豆腐', '南瓜'];
+const COMMON_GROCERIES = ['羊腿肉', '牛腩', '土豆', '番茄', '大葱', '大白菜', '洋葱', '青椒', '鸡蛋', '黄瓜', '莜面'];
 const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购物', '住房', '还款'];
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.4';
+const APP_VERSION = 'v0.6.5';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';

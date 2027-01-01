@@ -48,8 +48,8 @@ function defaultLocalState(): LocalStoreState {
     transactions: [],
     alarms: [],
     pantry: [],
-    seasonings: ['盐', '食用油', '生抽', '蒜', '姜'],
-    cookware: ['炒锅', '汤锅', '电饭煲'],
+    seasonings: ['盐', '食用油', '生抽', '陈醋', '蒜', '姜', '大葱'],
+    cookware: ['炒锅', '炖锅/高压锅', '电饭煲'],
     mealLogs: [],
     budgets: {},
     profile: {
