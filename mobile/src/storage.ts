@@ -850,6 +850,8 @@ export const store = {
     targetDishes: string[];
     buyMain: string[];
     buySeasonings: string[];
+    dailyBuy: string[];
+    bulkBuy: string[];
     checklist: string[];
     reason: string;
   } {
@@ -900,13 +902,22 @@ export const store = {
     const buySeasonings = Array.from(buySeasSet);
     const checklist = [...buyMain, ...buySeasonings.map((s) => `调料:${s}`)];
 
+    // 按保鲜期分类：耐放 root/干货/冷冻肉/鸡蛋/调料 -> 超市统采；短保绿叶菜/鲜蔬/鲜肉 -> 零星日常采购
+    const isLongShelf = (name: string) =>
+      /(土豆|洋葱|胡萝卜|大葱|姜|蒜|鸡蛋|莜面|面粉|大米|羊|牛|肉|粉条|木耳|干|油|盐|酱|醋|料酒|调料)/.test(name);
+    const dailyBuy = buyMain.filter((m) => !isLongShelf(m));
+    const bulkBuy = [
+      ...buyMain.filter((m) => isLongShelf(m)),
+      ...buySeasonings.map((s) => `调料:${s}`),
+    ];
+
     let reason = '';
     if (picked.length > 0 && picked[0].matchedCount > 0) {
-      reason = `冰箱已有「${picked[0].matchedNames.join('、')}」，补齐 ${buyMain.join('、') || '调料'} 即可做「${targetDishes.join('、')}」`;
+      reason = `冰箱已有「${picked[0].matchedNames.join('、')}」，补齐缺口即可做「${targetDishes.join('、')}」`;
     } else if (pantryNames.length === 0) {
-      reason = `冰箱当前空空，结合你现有 ${mySeasonings.length} 种调料，推荐买以上食材做「${targetDishes.join('、')}」`;
+      reason = `当前库存为空，结合现有 ${mySeasonings.length} 种调料，建议按保鲜期分批采购做「${targetDishes.join('、')}」`;
     } else {
-      reason = `冰箱食材已齐，可按需补充常备鸡蛋、时令绿叶菜或水果`;
+      reason = `现有库存充足，可按需零星补充绿叶菜或水果`;
     }
 
     return {
@@ -915,6 +926,8 @@ export const store = {
       targetDishes,
       buyMain,
       buySeasonings,
+      dailyBuy,
+      bulkBuy,
       checklist,
       reason,
     };

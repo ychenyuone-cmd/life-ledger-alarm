@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.10",
+  "webVersion": "v0.9.11",
   "apkVersion": "1.9.4",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v0.9.10：新增「数据备份与恢复」功能（支持一键导出 JSON 文件/剪贴板与从文件/文本恢复全部数据），重装不再丢数据"
+  "notes": "升级 v0.9.11：食材采购按保鲜期智能拆分为「超市统采(耐放≥7天/调料)」与「零星日常采购(短保1~4天)」"
 }

@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.10';
+const APP_VERSION = 'v0.9.11';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -1839,31 +1839,84 @@ export default function App() {
             return (
               <div className="timeline-card" style={{ marginTop: 12, borderColor: 'rgba(5, 150, 105, 0.28)' }}>
                 <div className="row-between" style={{ marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>采购建议（已关联库存与调料）</span>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>采购建议（按保鲜期分类）</span>
                   <span style={{ fontSize: 11, color: 'var(--green)', fontWeight: 600 }}>
-                    冰箱 {rec.pantrySummary.length}样 · 调料 {rec.seasoningSummary.length}种
+                    库存 {rec.pantrySummary.length}样 · 调料 {rec.seasoningSummary.length}种
                   </span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{rec.reason}</div>
-                {rec.checklist.length > 0 && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text)' }}>
-                    <strong>建议采购：</strong>
-                    {rec.checklist.join('、')}
+
+                {rec.dailyBuy.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'var(--green-soft)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: 'var(--green)' }}>🥬 零星日常采购（短保 1~4 天 · 顺路买）</div>
+                    <div style={{ marginTop: 3 }}>{rec.dailyBuy.join('、')}</div>
                   </div>
                 )}
-                <button
-                  className="btn btn-green"
-                  style={{ width: '100%', marginTop: 10 }}
-                  onClick={() =>
-                    void handleAddMissingToGrocery(
-                      rec.targetDishes.join('、') || '今日家常菜',
-                      rec.buyMain,
-                      rec.buySeasonings,
-                    )
-                  }
-                >
-                  生成采购日程与清单
-                </button>
+
+                {rec.bulkBuy.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'var(--primary-soft)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: 'var(--primary)' }}>🛒 超市统采（耐放 ≥7 天 / 调料 · 集中买）</div>
+                    <div style={{ marginTop: 3 }}>{rec.bulkBuy.join('、')}</div>
+                  </div>
+                )}
+
+                <div className="btn-row" style={{ marginTop: 10 }}>
+                  {rec.dailyBuy.length > 0 && (
+                    <button
+                      className="btn btn-green"
+                      style={{ flex: 1, fontSize: 12 }}
+                      onClick={() =>
+                        void handleAddMissingToGrocery(
+                          `日常零星采购(${rec.targetDishes.join('、') || '生鲜'})`,
+                          rec.dailyBuy,
+                          [],
+                        )
+                      }
+                    >
+                      生成日常采购
+                    </button>
+                  )}
+                  {rec.bulkBuy.length > 0 && (
+                    <button
+                      className="btn btn-primary"
+                      style={{ flex: 1, fontSize: 12 }}
+                      onClick={() =>
+                        void handleAddMissingToGrocery(
+                          `超市统采(${rec.targetDishes.join('、') || '耐放/调料'})`,
+                          rec.bulkBuy.filter((x) => !x.startsWith('调料:')),
+                          rec.buySeasonings,
+                        )
+                      }
+                    >
+                      生成超市统采
+                    </button>
+                  )}
+                  {rec.dailyBuy.length === 0 && rec.bulkBuy.length === 0 && (
+                    <button
+                      className="btn btn-green"
+                      style={{ flex: 1, fontSize: 12 }}
+                      onClick={() => void handleAddMissingToGrocery('日常生鲜补充', ['时令绿叶菜 300g', '水果 500g'], [])}
+                    >
+                      生成补充采购日程
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })()}
@@ -3534,36 +3587,74 @@ export default function App() {
                   }}
                 >
                   <div style={{ fontWeight: 700, color: 'var(--green)', marginBottom: 4 }}>
-                    🥬 智能推荐买菜（冰箱 {rec.pantrySummary.length} 样 · 调料 {rec.seasoningSummary.length} 种）
+                    采购建议（库存 {rec.pantrySummary.length} 样 · 调料 {rec.seasoningSummary.length} 种）
                   </div>
                   <div style={{ color: 'var(--text)', lineHeight: 1.45 }}>{rec.reason}</div>
-                  {rec.checklist.length > 0 && (
-                    <div style={{ color: 'var(--muted)', marginTop: 4 }}>
-                      建议清单：{rec.checklist.join('、')}
+                  {rec.dailyBuy.length > 0 && (
+                    <div style={{ color: 'var(--green)', marginTop: 4 }}>
+                      🥬 零星日常：{rec.dailyBuy.join('、')}
                     </div>
                   )}
-                  <button
-                    className="btn btn-green"
-                    style={{ marginTop: 8, padding: '6px 12px', fontSize: 12, width: '100%' }}
-                    onClick={() => {
-                      setAlarmTitle(
-                        rec.targetDishes.length > 0
-                          ? `买菜做「${rec.targetDishes.join('、')}」`
-                          : '去买菜补货',
-                      );
-                      setAlarmDesc(rec.reason);
-                      setAlarmSubtasks(
-                        rec.checklist.map((item, idx) => ({
-                          id: `g_${Date.now()}_${idx}`,
-                          title: item,
-                          done: false,
-                        })),
-                      );
-                      showToast('已根据冰箱与调料库填入买菜清单');
-                    }}
-                  >
-                    应用推荐采购清单
-                  </button>
+                  {rec.bulkBuy.length > 0 && (
+                    <div style={{ color: 'var(--primary)', marginTop: 2 }}>
+                      🛒 超市统采：{rec.bulkBuy.join('、')}
+                    </div>
+                  )}
+                  <div className="btn-row" style={{ marginTop: 8 }}>
+                    {rec.dailyBuy.length > 0 && (
+                      <button
+                        className="btn btn-green"
+                        style={{ flex: 1, padding: '6px 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setAlarmTitle(`零星采购：${rec.targetDishes.join('、') || '生鲜'}`);
+                          setAlarmDesc(`短保生鲜顺路采购：${rec.dailyBuy.join('、')}`);
+                          setAlarmSubtasks(
+                            rec.dailyBuy.map((item, idx) => ({
+                              id: `gd_${Date.now()}_${idx}`,
+                              title: item,
+                              done: false,
+                            })),
+                          );
+                          showToast('已填入零星日常采购清单');
+                        }}
+                      >
+                        填入零星采购
+                      </button>
+                    )}
+                    {rec.bulkBuy.length > 0 && (
+                      <button
+                        className="btn btn-primary"
+                        style={{ flex: 1, padding: '6px 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setAlarmTitle(`超市统采：${rec.targetDishes.join('、') || '耐放/调料'}`);
+                          setAlarmDesc(`长保食材及调料集中采购：${rec.bulkBuy.join('、')}`);
+                          setAlarmSubtasks(
+                            rec.bulkBuy.map((item, idx) => ({
+                              id: `gb_${Date.now()}_${idx}`,
+                              title: item,
+                              done: false,
+                            })),
+                          );
+                          showToast('已填入超市统采清单');
+                        }}
+                      >
+                        填入超市统采
+                      </button>
+                    )}
+                    {rec.dailyBuy.length === 0 && rec.bulkBuy.length === 0 && (
+                      <button
+                        className="btn btn-green"
+                        style={{ flex: 1, padding: '6px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          setAlarmTitle('日常生鲜补充');
+                          setAlarmDesc(rec.reason);
+                          showToast('已填入补充采购建议');
+                        }}
+                      >
+                        应用推荐采购清单
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })()}
