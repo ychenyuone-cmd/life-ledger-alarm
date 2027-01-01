@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+data/*.db*
+
+# Node & Frontend build
+mobile/node_modules/
+mobile/dist/
+
+# Android Gradle cache
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+*.iml
+.DS_Store

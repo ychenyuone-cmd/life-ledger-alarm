@@ -1,0 +1,280 @@
+export interface Transaction {
+  id: number;
+  tx_type: 'expense' | 'income';
+  amount: number;
+  category: string;
+  account: string;
+  note: string;
+  tx_time: string;
+  linked_alarm_id: number | null;
+}
+
+export interface LedgerSummary {
+  month: string;
+  total_expense: number;
+  total_income: number;
+  balance: number;
+  tx_count: number;
+  budget_limit: number | null;
+  budget_remaining: number | null;
+  categories: Array<{
+    category: string;
+    tx_type: 'expense' | 'income';
+    total: number;
+  }>;
+  accounts?: Array<{
+    account: string;
+    expense: number;
+    income: number;
+  }>;
+}
+
+export type TaskType = 'general' | 'grocery' | 'meal' | 'bill';
+
+export interface AlarmItem {
+  id: number;
+  title: string;
+  description: string;
+  task_type: TaskType;
+  remind_at: string;
+  status: 'pending' | 'snoozed' | 'done';
+  snooze_minutes: number;
+  repeat_rule: 'none' | 'daily' | 'weekly' | 'monthly';
+  remind_count: number;
+  amount: number | null;
+  tx_type: 'expense' | 'income' | null;
+  category: string | null;
+  completed_at: string | null;
+}
+
+export interface PantryItem {
+  id: number;
+  name: string;
+  category: string;
+  quantity: string;
+  purchased_at: string;
+  expires_at?: string;
+  days_left?: number | null;
+}
+
+export interface MealOption {
+  dish_name: string;
+  mode: 'home' | 'takeout';
+  focus: string;
+  cook_minutes?: number;
+  reason: string;
+  steps?: string[];
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  veggies_g: number;
+  est_cost: number;
+  matched_pantry?: string[];
+  to_buy?: string[];
+}
+
+export interface NutritionToday {
+  date: string;
+  totals: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    veggies_g: number;
+    meal_count: number;
+  };
+  targets: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    veggies_g: number;
+  };
+  logs: Array<{
+    id: number;
+    meal_slot: string;
+    mode: string;
+    dish_name: string;
+    calories: number;
+    protein_g: number;
+    veggies_g: number;
+    cost: number;
+    logged_at: string;
+  }>;
+  pantry_count: number;
+  recommendations: {
+    meal_slot: string;
+    advice: string;
+    calories_remaining: number;
+    home_options: MealOption[];
+    takeout_options: MealOption[];
+  };
+}
+
+export interface UserProfile {
+  height_cm: number;
+  weight_kg: number;
+  age: number;
+  gender: 'male' | 'female';
+  goal: 'lose' | 'maintain' | 'gain';
+  targets: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    veggies_g: number;
+  };
+}
+
+const STORAGE_KEY = 'lifeledger_api_base';
+
+export function getApiBase(): string {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved !== null) return saved.replace(/\/+$/, '');
+  return '';
+}
+
+export function setApiBase(url: string): void {
+  localStorage.setItem(STORAGE_KEY, url.trim().replace(/\/+$/, ''));
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const base = getApiBase();
+  const res = await fetch(`${base}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `请求失败 (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<{ status: string; time: string }>('/api/health'),
+  getSummary: (month?: string) =>
+    request<LedgerSummary>(`/api/ledger/summary${month ? `?month=${month}` : ''}`),
+  setBudget: (limit_amount: number, month?: string) =>
+    request('/api/ledger/budget', {
+      method: 'POST',
+      body: JSON.stringify({ limit_amount, month }),
+    }),
+  listTransactions: (month?: string) =>
+    request<Transaction[]>(`/api/transactions${month ? `?month=${month}` : ''}`),
+  createTransaction: (data: {
+    tx_type: 'expense' | 'income';
+    amount: number;
+    category: string;
+    account?: string;
+    note?: string;
+    tx_time?: string;
+  }) =>
+    request<Transaction>('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  quickTransaction: (text: string) =>
+    request<Transaction>('/api/transactions/quick', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  autoIngestTransaction: (data: {
+    raw_text: string;
+    source?: string;
+    auto_complete_task?: boolean;
+  }) =>
+    request<{ transaction: Transaction; matched_alarm: AlarmItem | null }>(
+      '/api/transactions/auto-ingest',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    ),
+  deleteTransaction: (id: number) =>
+    request(`/api/transactions/${id}`, { method: 'DELETE' }),
+  listAlarms: () => request<AlarmItem[]>('/api/alarms'),
+  createAlarm: (data: {
+    title: string;
+    description?: string;
+    task_type: TaskType;
+    remind_at: string;
+    snooze_minutes?: number;
+    repeat_rule?: 'none' | 'daily' | 'weekly' | 'monthly';
+    amount?: number;
+    tx_type?: 'expense' | 'income';
+    category?: string;
+  }) =>
+    request<AlarmItem>('/api/alarms', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  completeAlarm: (
+    id: number,
+    payload?: {
+      amount?: number;
+      category?: string;
+      account?: string;
+      note?: string;
+      grocery_items?: string[];
+      meal_slot?: string;
+      meal_mode?: 'home' | 'takeout' | 'dineout';
+      dish_name?: string;
+      calories?: number;
+      protein_g?: number;
+      carbs_g?: number;
+      fat_g?: number;
+      veggies_g?: number;
+    },
+  ) =>
+    request(`/api/alarms/${id}/complete`, {
+      method: 'POST',
+      body: payload ? JSON.stringify(payload) : undefined,
+    }),
+  snoozeAlarm: (id: number, minutes?: number) =>
+    request<AlarmItem>(`/api/alarms/${id}/snooze`, {
+      method: 'POST',
+      body: JSON.stringify(minutes ? { minutes } : {}),
+    }),
+  deleteAlarm: (id: number) =>
+    request(`/api/alarms/${id}`, { method: 'DELETE' }),
+  listPantry: () => request<PantryItem[]>('/api/pantry'),
+  addPantry: (name: string) =>
+    request<PantryItem>('/api/pantry', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  consumePantry: (id: number) =>
+    request(`/api/pantry/${id}`, { method: 'DELETE' }),
+  getNutritionToday: () => request<NutritionToday>('/api/nutrition/today'),
+  logMeal: (data: {
+    meal_slot: string;
+    mode: 'home' | 'takeout' | 'dineout';
+    dish_name: string;
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    veggies_g: number;
+    cost: number;
+  }) =>
+    request('/api/nutrition/meals', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getProfile: () => request<UserProfile>('/api/profile'),
+  updateProfile: (data: Omit<UserProfile, 'targets'>) =>
+    request<UserProfile>('/api/profile', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getDailyBrief: () =>
+    request<{
+      generated_at: string;
+      mode: string;
+      overdue_count: number;
+      expiring_count: number;
+      insights: string[];
+    }>('/api/ai/daily-brief'),
+};

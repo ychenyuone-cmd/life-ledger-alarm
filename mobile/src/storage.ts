@@ -1,0 +1,503 @@
+import {
+  api,
+  type AlarmItem,
+  type LedgerSummary,
+  type MealOption,
+  type NutritionToday,
+  type PantryItem,
+  type TaskType,
+  type Transaction,
+  type UserProfile,
+} from './api';
+
+export type AppRunMode = 'online' | 'local';
+
+export interface DailyBrief {
+  generated_at: string;
+  mode: string;
+  overdue_count: number;
+  expiring_count: number;
+  insights: string[];
+}
+
+const MODE_KEY = 'lifeledger_run_mode';
+const LOCAL_DB_KEY = 'lifeledger_local_store_v1';
+
+interface LocalStoreState {
+  nextId: number;
+  transactions: Transaction[];
+  alarms: AlarmItem[];
+  pantry: PantryItem[];
+  mealLogs: NutritionToday['logs'];
+  budgets: Record<string, number>;
+  profile: Omit<UserProfile, 'targets'>;
+}
+
+const LOCAL_RECIPES: MealOption[] = [
+  {
+    dish_name: '番茄鸡蛋滑牛肉 + 清炒西兰花 + 杂粮饭',
+    mode: 'home',
+    focus: 'protein',
+    cook_minutes: 18,
+    reason: '优质动物蛋白 + 维C膳食纤维 + 低GI主食',
+    steps: [
+      '牛肉切片加生抽淀粉腌 5 分钟，番茄切块，西兰花焯水。',
+      '少油滑炒牛肉盛出，炒软番茄出汁后下蛋液与牛肉翻匀。',
+      '蒜蓉快炒西兰花出锅，搭配杂粮饭。',
+    ],
+    calories: 620,
+    protein_g: 38,
+    carbs_g: 62,
+    fat_g: 18,
+    veggies_g: 220,
+    est_cost: 22,
+  },
+  {
+    dish_name: '香煎鸡腿排 + 蒜蓉油麦菜 + 蒸南瓜',
+    mode: 'home',
+    focus: 'veggies',
+    cook_minutes: 15,
+    reason: '高蛋白低脂，搭配深色绿叶菜补足膳食纤维',
+    steps: [
+      '南瓜蒸 12 分钟，鸡排抹黑胡椒海盐。',
+      '小火煎鸡排至两面金黄，余油快炒油麦菜 40 秒。',
+    ],
+    calories: 540,
+    protein_g: 36,
+    carbs_g: 52,
+    fat_g: 15,
+    veggies_g: 250,
+    est_cost: 18,
+  },
+  {
+    dish_name: '轻食能量碗（烤鸡腿/牛排 + 双份时蔬 + 藜麦）',
+    mode: 'takeout',
+    focus: 'protein',
+    cook_minutes: 0,
+    reason: '外卖优选：酱汁分装，蛋白与蔬菜比例 1:2',
+    steps: ['点单备注：黑椒/油醋汁分装，不加沙拉酱。'],
+    calories: 580,
+    protein_g: 35,
+    carbs_g: 55,
+    fat_g: 17,
+    veggies_g: 220,
+    est_cost: 32,
+  },
+];
+
+function defaultLocalState(): LocalStoreState {
+  return {
+    nextId: 1,
+    transactions: [],
+    alarms: [],
+    pantry: [],
+    mealLogs: [],
+    budgets: {},
+    profile: {
+      height_cm: 172,
+      weight_kg: 65,
+      age: 28,
+      gender: 'male',
+      goal: 'maintain',
+    },
+  };
+}
+
+function loadLocal(): LocalStoreState {
+  try {
+    const raw = localStorage.getItem(LOCAL_DB_KEY);
+    if (!raw) return defaultLocalState();
+    return { ...defaultLocalState(), ...JSON.parse(raw) };
+  } catch {
+    return defaultLocalState();
+  }
+}
+
+function saveLocal(state: LocalStoreState): void {
+  localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(state));
+}
+
+function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['targets'] {
+  const bmr =
+    10 * profile.weight_kg +
+    6.25 * profile.height_cm -
+    5 * profile.age +
+    (profile.gender === 'male' ? 5 : -161);
+  const tdee = bmr * 1.4;
+  const calories =
+    profile.goal === 'lose'
+      ? Math.max(1300, Math.round(tdee - 350))
+      : profile.goal === 'gain'
+        ? Math.round(tdee + 300)
+        : Math.round(tdee);
+  const protein_g = Number(
+    (profile.weight_kg * (profile.goal === 'lose' ? 1.5 : profile.goal === 'gain' ? 1.6 : 1.2)).toFixed(1),
+  );
+  const fat_g = Number(((calories * 0.25) / 9).toFixed(1));
+  const carbs_g = Math.max(100, Number(((calories - protein_g * 4 - fat_g * 9) / 4).toFixed(1)));
+  return { calories, protein_g, carbs_g, fat_g, veggies_g: 400 };
+}
+
+export function getRunMode(): AppRunMode {
+  return localStorage.getItem(MODE_KEY) === 'local' ? 'local' : 'online';
+}
+
+export function setRunMode(mode: AppRunMode): void {
+  localStorage.setItem(MODE_KEY, mode);
+}
+
+export function exportLocalBackup(): string {
+  return JSON.stringify(loadLocal(), null, 2);
+}
+
+const nowIso = () => new Date().toISOString().slice(0, 19);
+
+/** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
+export const store = {
+  async getSummary(month: string): Promise<LedgerSummary> {
+    if (getRunMode() === 'online') return api.getSummary(month);
+    const db = loadLocal();
+    const txs = db.transactions.filter((t) => t.tx_time.startsWith(month));
+    const total_expense = txs.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const total_income = txs.filter((t) => t.tx_type === 'income').reduce((s, t) => s + t.amount, 0);
+    const catMap = new Map<string, { category: string; tx_type: 'expense' | 'income'; total: number }>();
+    txs.forEach((t) => {
+      const k = `${t.tx_type}:${t.category}`;
+      const prev = catMap.get(k);
+      if (prev) prev.total = Number((prev.total + t.amount).toFixed(2));
+      else catMap.set(k, { category: t.category, tx_type: t.tx_type, total: t.amount });
+    });
+    const budget_limit = db.budgets[month] ?? null;
+    return {
+      month,
+      total_expense: Number(total_expense.toFixed(2)),
+      total_income: Number(total_income.toFixed(2)),
+      balance: Number((total_income - total_expense).toFixed(2)),
+      tx_count: txs.length,
+      budget_limit,
+      budget_remaining: budget_limit !== null ? Number((budget_limit - total_expense).toFixed(2)) : null,
+      categories: Array.from(catMap.values()).sort((a, b) => b.total - a.total),
+    };
+  },
+
+  async setBudget(limit_amount: number, month: string): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.setBudget(limit_amount, month);
+      return;
+    }
+    const db = loadLocal();
+    db.budgets[month] = limit_amount;
+    saveLocal(db);
+  },
+
+  async listTransactions(month: string): Promise<Transaction[]> {
+    if (getRunMode() === 'online') return api.listTransactions(month);
+    const db = loadLocal();
+    return db.transactions.filter((t) => t.tx_time.startsWith(month));
+  },
+
+  async createTransaction(data: {
+    tx_type: 'expense' | 'income';
+    amount: number;
+    category: string;
+    account?: string;
+    note?: string;
+  }): Promise<Transaction> {
+    if (getRunMode() === 'online') return api.createTransaction(data);
+    const db = loadLocal();
+    const tx: Transaction = {
+      id: db.nextId++,
+      tx_type: data.tx_type,
+      amount: Number(data.amount.toFixed(2)),
+      category: data.category,
+      account: data.account || '微信',
+      note: data.note || '',
+      tx_time: nowIso(),
+      linked_alarm_id: null,
+    };
+    db.transactions.unshift(tx);
+    saveLocal(db);
+    return tx;
+  },
+
+  async quickTransaction(text: string): Promise<Transaction> {
+    if (getRunMode() === 'online') return api.quickTransaction(text);
+    const match = text.match(/(\d+(?:\.\d{1,2})?)/);
+    if (!match) throw new Error('未能识别金额，例如：午饭花了28');
+    const amount = Number(match[1]);
+    const account = text.includes('支付宝')
+      ? '支付宝'
+      : text.includes('信用卡')
+        ? '信用卡'
+        : text.includes('银行卡')
+          ? '银行卡'
+          : '微信';
+    const category = text.includes('买菜')
+      ? '买菜'
+      : text.includes('饭') || text.includes('外卖') || text.includes('吃')
+        ? '餐饮'
+        : text.includes('车')
+          ? '交通'
+          : '其他';
+    return this.createTransaction({ tx_type: 'expense', amount, category, account, note: text });
+  },
+
+  async autoIngestTransaction(data: {
+    raw_text: string;
+    source?: string;
+    auto_complete_task?: boolean;
+  }): Promise<{ transaction: Transaction; matched_alarm: AlarmItem | null }> {
+    if (getRunMode() === 'online') return api.autoIngestTransaction(data);
+    const tx = await this.quickTransaction(data.raw_text);
+    return { transaction: tx, matched_alarm: null };
+  },
+
+  async deleteTransaction(id: number): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.deleteTransaction(id);
+      return;
+    }
+    const db = loadLocal();
+    db.transactions = db.transactions.filter((t) => t.id !== id);
+    saveLocal(db);
+  },
+
+  async listAlarms(): Promise<AlarmItem[]> {
+    if (getRunMode() === 'online') return api.listAlarms();
+    const db = loadLocal();
+    return [...db.alarms].sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0));
+  },
+
+  async createAlarm(data: {
+    title: string;
+    description?: string;
+    task_type: TaskType;
+    remind_at: string;
+    snooze_minutes?: number;
+    amount?: number;
+    tx_type?: 'expense' | 'income';
+    category?: string;
+  }): Promise<AlarmItem> {
+    if (getRunMode() === 'online') return api.createAlarm(data);
+    const db = loadLocal();
+    const alarm: AlarmItem = {
+      id: db.nextId++,
+      title: data.title,
+      description: data.description || '',
+      task_type: data.task_type,
+      remind_at: data.remind_at.replace(' ', 'T'),
+      status: 'pending',
+      snooze_minutes: data.snooze_minutes ?? 10,
+      repeat_rule: 'none',
+      remind_count: 0,
+      amount: data.amount ?? null,
+      tx_type: data.tx_type ?? null,
+      category: data.category ?? null,
+      completed_at: null,
+    };
+    db.alarms.push(alarm);
+    saveLocal(db);
+    return alarm;
+  },
+
+  async completeAlarm(
+    id: number,
+    payload?: Parameters<typeof api.completeAlarm>[1],
+  ): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.completeAlarm(id, payload);
+      return;
+    }
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === id);
+    if (!alarm) return;
+    alarm.status = 'done';
+    alarm.completed_at = nowIso();
+    const finalAmt = payload?.amount ?? alarm.amount;
+    if (finalAmt && finalAmt > 0) {
+      db.transactions.unshift({
+        id: db.nextId++,
+        tx_type: alarm.tx_type || 'expense',
+        amount: finalAmt,
+        category: payload?.category || alarm.category || '日常',
+        account: payload?.account || '微信',
+        note: payload?.note || alarm.title,
+        tx_time: nowIso(),
+        linked_alarm_id: alarm.id,
+      });
+    }
+    if (payload?.grocery_items) {
+      payload.grocery_items.forEach((name) => {
+        if (!name.trim()) return;
+        db.pantry.unshift({
+          id: db.nextId++,
+          name: name.trim(),
+          category: '买菜入库',
+          quantity: '1份',
+          purchased_at: nowIso(),
+          days_left: 4,
+        });
+      });
+    }
+    if (payload?.dish_name) {
+      db.mealLogs.unshift({
+        id: db.nextId++,
+        meal_slot: payload.meal_slot || '正餐',
+        mode: payload.meal_mode || 'home',
+        dish_name: payload.dish_name,
+        calories: payload.calories || 550,
+        protein_g: payload.protein_g || 28,
+        veggies_g: payload.veggies_g || 200,
+        cost: finalAmt || 0,
+        logged_at: nowIso(),
+      });
+    }
+    saveLocal(db);
+  },
+
+  async snoozeAlarm(id: number, minutes?: number): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.snoozeAlarm(id, minutes);
+      return;
+    }
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === id);
+    if (!alarm) return;
+    const delay = minutes ?? alarm.snooze_minutes;
+    const d = new Date(Date.now() + delay * 60000);
+    alarm.status = 'snoozed';
+    alarm.remind_count += 1;
+    alarm.remind_at = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    saveLocal(db);
+  },
+
+  async deleteAlarm(id: number): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.deleteAlarm(id);
+      return;
+    }
+    const db = loadLocal();
+    db.alarms = db.alarms.filter((a) => a.id !== id);
+    saveLocal(db);
+  },
+
+  async listPantry(): Promise<PantryItem[]> {
+    if (getRunMode() === 'online') return api.listPantry();
+    return loadLocal().pantry;
+  },
+
+  async addPantry(name: string): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.addPantry(name);
+      return;
+    }
+    const db = loadLocal();
+    db.pantry.unshift({
+      id: db.nextId++,
+      name: name.trim(),
+      category: '蔬菜',
+      quantity: '1份',
+      purchased_at: nowIso(),
+      days_left: 4,
+    });
+    saveLocal(db);
+  },
+
+  async consumePantry(id: number): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.consumePantry(id);
+      return;
+    }
+    const db = loadLocal();
+    db.pantry = db.pantry.filter((p) => p.id !== id);
+    saveLocal(db);
+  },
+
+  async getProfile(): Promise<UserProfile> {
+    if (getRunMode() === 'online') return api.getProfile();
+    const p = loadLocal().profile;
+    return { ...p, targets: calcTargets(p) };
+  },
+
+  async updateProfile(data: Omit<UserProfile, 'targets'>): Promise<UserProfile> {
+    if (getRunMode() === 'online') return api.updateProfile(data);
+    const db = loadLocal();
+    db.profile = data;
+    saveLocal(db);
+    return { ...data, targets: calcTargets(data) };
+  },
+
+  async getNutritionToday(): Promise<NutritionToday> {
+    if (getRunMode() === 'online') return api.getNutritionToday();
+    const db = loadLocal();
+    const today = nowIso().slice(0, 10);
+    const todayLogs = db.mealLogs.filter((l) => l.logged_at.startsWith(today));
+    const totals = {
+      calories: todayLogs.reduce((s, l) => s + l.calories, 0),
+      protein_g: todayLogs.reduce((s, l) => s + l.protein_g, 0),
+      carbs_g: todayLogs.length * 60,
+      fat_g: todayLogs.length * 16,
+      veggies_g: todayLogs.reduce((s, l) => s + l.veggies_g, 0),
+      meal_count: todayLogs.length,
+    };
+    const targets = calcTargets(db.profile);
+    return {
+      date: today,
+      totals,
+      targets,
+      logs: todayLogs,
+      pantry_count: db.pantry.length,
+      recommendations: {
+        meal_slot: '正餐',
+        advice: '本地离线营养模式：建议每餐保证优质蛋白与 200g 深色蔬菜。',
+        calories_remaining: Math.max(0, targets.calories - totals.calories),
+        home_options: LOCAL_RECIPES.filter((r) => r.mode === 'home'),
+        takeout_options: LOCAL_RECIPES.filter((r) => r.mode === 'takeout'),
+      },
+    };
+  },
+
+  async logMeal(data: Parameters<typeof api.logMeal>[0]): Promise<void> {
+    if (getRunMode() === 'online') {
+      await api.logMeal(data);
+      return;
+    }
+    const db = loadLocal();
+    db.mealLogs.unshift({
+      id: db.nextId++,
+      meal_slot: data.meal_slot,
+      mode: data.mode,
+      dish_name: data.dish_name,
+      calories: data.calories,
+      protein_g: data.protein_g,
+      veggies_g: data.veggies_g,
+      cost: data.cost,
+      logged_at: nowIso(),
+    });
+    if (data.cost > 0) {
+      db.transactions.unshift({
+        id: db.nextId++,
+        tx_type: 'expense',
+        amount: data.cost,
+        category: '餐饮',
+        account: '微信',
+        note: `${data.meal_slot}: ${data.dish_name}`,
+        tx_time: nowIso(),
+        linked_alarm_id: null,
+      });
+    }
+    saveLocal(db);
+  },
+
+  async getDailyBrief(): Promise<DailyBrief> {
+    if (getRunMode() === 'online') return api.getDailyBrief();
+    const db = loadLocal();
+    return {
+      generated_at: nowIso(),
+      mode: 'local-offline',
+      overdue_count: 0,
+      expiring_count: 0,
+      insights: ['当前为纯本地离线模式，所有数据保存在本机，切换「在线模式」可开启后台智能分析与跨端同步。'],
+    };
+  },
+};
