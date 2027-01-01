@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.5';
+const APP_VERSION = 'v0.8.6';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -168,9 +168,12 @@ export default function App() {
 
   const [profHeight, setProfHeight] = useState(172);
   const [profWeight, setProfWeight] = useState(65);
+  const [profTargetWeight, setProfTargetWeight] = useState(65);
   const [profAge, setProfAge] = useState(28);
   const [profGender, setProfGender] = useState<'male' | 'female'>('male');
   const [profGoal, setProfGoal] = useState<'lose' | 'maintain' | 'gain'>('maintain');
+  const [profActivity, setProfActivity] = useState<'sedentary' | 'light' | 'moderate' | 'active'>('moderate');
+  const [profDietaryNotes, setProfDietaryNotes] = useState('');
 
   const [newPantryName, setNewPantryName] = useState('');
   const [serverInput, setServerInput] = useState(getApiBase());
@@ -292,9 +295,12 @@ export default function App() {
       setDailyBrief(briefData);
       setProfHeight(profData.height_cm);
       setProfWeight(profData.weight_kg);
+      setProfTargetWeight(profData.target_weight_kg ?? profData.weight_kg);
       setProfAge(profData.age);
       setProfGender(profData.gender);
       setProfGoal(profData.goal);
+      setProfActivity(profData.activity_level ?? 'moderate');
+      setProfDietaryNotes(profData.dietary_notes ?? '');
       setErrorMsg('');
       void syncNativeAlarms(alarmData);
     } catch (err) {
@@ -1838,9 +1844,9 @@ export default function App() {
             <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 8 }}>个人档案与偏好</div>
             <div className="row-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>身体档案与每日热量目标</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>身体档案与每日营养目标</div>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                  {profile?.height_cm}cm · {profile?.weight_kg}kg · 目标 {nutrition?.targets.calories ?? 2000} kcal
+                  {profile?.height_cm}cm · {profile?.weight_kg}kg · BMI {profile?.targets?.bmi ?? '-'} · 目标 {nutrition?.targets.calories ?? 2000} kcal · 饮水 {profile?.targets?.water_ml ?? 2000}ml
                 </div>
               </div>
               <button className="btn btn-soft" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => setShowProfileModal(true)}>
@@ -2171,33 +2177,144 @@ export default function App() {
         );
       })()}
 
-      {/* 身体档案抽屉 */}
-      {showProfileModal && (
+      {/* 身体档案抽屉（含实时 BMI / BMR / 活动强度 / 目标体重 / 饮水 / 饮食禁忌） */}
+      {showProfileModal && (() => {
+        const hM = Math.max(1, (profHeight || 170) / 100);
+        const liveBmi = Number(((profWeight || 65) / (hM * hM)).toFixed(1));
+        const bmiLabel = liveBmi < 18.5 ? '偏瘦' : liveBmi < 24 ? '标准正常' : liveBmi < 28 ? '微超重' : '偏胖';
+        const liveBmr = Math.round(
+          10 * (profWeight || 65) +
+            6.25 * (profHeight || 170) -
+            5 * (profAge || 28) +
+            (profGender === 'male' ? 5 : -161),
+        );
+        const actMult: Record<'sedentary' | 'light' | 'moderate' | 'active', number> = {
+          sedentary: 1.2,
+          light: 1.375,
+          moderate: 1.55,
+          active: 1.725,
+        };
+        const liveTdee = liveBmr * actMult[profActivity];
+        const liveCalories =
+          profGoal === 'lose'
+            ? Math.max(1300, Math.round(liveTdee - 380))
+            : profGoal === 'gain'
+              ? Math.round(liveTdee + 320)
+              : Math.round(liveTdee);
+        const liveWater = Math.round((profWeight || 65) * 33);
+
+        return (
         <div className="modal-backdrop" onClick={() => setShowProfileModal(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>个人身体档案</h3>
-            <div className="row-between">
+            <h3 style={{ marginTop: 0, marginBottom: 10 }}>个人身体档案</h3>
+
+            {/* 实时身体评估预览卡片 */}
+            <div
+              style={{
+                background: 'var(--primary-soft)',
+                borderRadius: 14,
+                padding: '10px 12px',
+                marginBottom: 12,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: 6,
+                textAlign: 'center',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>BMI ({bmiLabel})</div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary)' }}>{liveBmi}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>基础代谢</div>
+                <div style={{ fontSize: 15, fontWeight: 800 }}>{liveBmr}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>每日热量</div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--orange)' }}>{liveCalories}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>建议饮水</div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--green)' }}>{liveWater}ml</div>
+              </div>
+            </div>
+
+            <div className="row-between" style={{ gap: 8 }}>
               <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 12, color: 'var(--muted)' }}>身高 (cm)</label>
+                <label style={{ fontSize: 11.5, color: 'var(--muted)' }}>身高 (cm)</label>
                 <input className="input" type="number" value={profHeight} onChange={(e) => setProfHeight(Number(e.target.value))} />
               </div>
               <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 12, color: 'var(--muted)' }}>体重 (kg)</label>
+                <label style={{ fontSize: 11.5, color: 'var(--muted)' }}>当前体重 (kg)</label>
                 <input className="input" type="number" value={profWeight} onChange={(e) => setProfWeight(Number(e.target.value))} />
               </div>
               <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 12, color: 'var(--muted)' }}>年龄</label>
+                <label style={{ fontSize: 11.5, color: 'var(--muted)' }}>目标体重 (kg)</label>
+                <input className="input" type="number" value={profTargetWeight} onChange={(e) => setProfTargetWeight(Number(e.target.value))} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label style={{ fontSize: 11.5, color: 'var(--muted)' }}>年龄</label>
                 <input className="input" type="number" value={profAge} onChange={(e) => setProfAge(Number(e.target.value))} />
               </div>
             </div>
-            <div className="chip-group">
+
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 10 }}>性别与目标</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
               <button className={`chip ${profGender === 'male' ? 'selected' : ''}`} onClick={() => setProfGender('male')}>男</button>
               <button className={`chip ${profGender === 'female' ? 'selected' : ''}`} onClick={() => setProfGender('female')}>女</button>
               <button className={`chip ${profGoal === 'lose' ? 'selected' : ''}`} onClick={() => setProfGoal('lose')}>减脂</button>
               <button className={`chip ${profGoal === 'maintain' ? 'selected' : ''}`} onClick={() => setProfGoal('maintain')}>均衡维持</button>
               <button className={`chip ${profGoal === 'gain' ? 'selected' : ''}`} onClick={() => setProfGoal('gain')}>增肌</button>
             </div>
+
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 10 }}>日常活动强度（影响消耗计算）</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {(
+                [
+                  ['sedentary', '久坐办公'],
+                  ['light', '轻度走动'],
+                  ['moderate', '跑单/骑行中等'],
+                  ['active', '高强度体力'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  className={`chip ${profActivity === k ? 'selected' : ''}`}
+                  onClick={() => setProfActivity(k)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 10 }}>饮食偏好 / 忌口备注</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {['清淡少油', '高蛋白', '不吃辣', '不吃香菜', '控糖'].map((tag) => (
+                <button
+                  key={tag}
+                  className={`chip ${profDietaryNotes.includes(tag) ? 'selected' : ''}`}
+                  onClick={() =>
+                    setProfDietaryNotes((prev) =>
+                      prev.includes(tag)
+                        ? prev.replace(tag, '').replace(/、+/g, '、').replace(/^、|、$/g, '')
+                        : prev
+                          ? `${prev}、${tag}`
+                          : tag,
+                    )
+                  }
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+            <input
+              className="input"
+              placeholder="其他过敏或饮食说明（如：少盐、偏好牛羊肉）"
+              value={profDietaryNotes}
+              onChange={(e) => setProfDietaryNotes(e.target.value)}
+            />
+
             <div className="btn-row">
               <button
                 className="btn btn-primary"
@@ -2207,13 +2324,16 @@ export default function App() {
                     .updateProfile({
                       height_cm: profHeight,
                       weight_kg: profWeight,
+                      target_weight_kg: profTargetWeight,
                       age: profAge,
                       gender: profGender,
                       goal: profGoal,
+                      activity_level: profActivity,
+                      dietary_notes: profDietaryNotes.trim(),
                     })
                     .then(() => {
                       setShowProfileModal(false);
-                      showToast('已更新身体档案与每日营养目标');
+                      showToast(`已保存档案：建议每日 ${liveCalories} kcal · 饮水 ${liveWater}ml`);
                       void refreshAll();
                     })
                 }
@@ -2223,7 +2343,8 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 买菜完成 · 采购核对单 & 同步记账入库抽屉 */}
       {groceryModalAlarm && (

@@ -77,24 +77,35 @@ function saveLocal(state: LocalStoreState): void {
 }
 
 function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['targets'] {
-  const bmr =
+  const bmr = Math.round(
     10 * profile.weight_kg +
-    6.25 * profile.height_cm -
-    5 * profile.age +
-    (profile.gender === 'male' ? 5 : -161);
-  const tdee = bmr * 1.4;
+      6.25 * profile.height_cm -
+      5 * profile.age +
+      (profile.gender === 'male' ? 5 : -161),
+  );
+  const actMap: Record<NonNullable<UserProfile['activity_level']>, number> = {
+    sedentary: 1.2,
+    light: 1.375,
+    moderate: 1.55,
+    active: 1.725,
+  };
+  const mult = actMap[profile.activity_level || 'moderate'] || 1.55;
+  const tdee = bmr * mult;
   const calories =
     profile.goal === 'lose'
-      ? Math.max(1300, Math.round(tdee - 350))
+      ? Math.max(1300, Math.round(tdee - 380))
       : profile.goal === 'gain'
-        ? Math.round(tdee + 300)
+        ? Math.round(tdee + 320)
         : Math.round(tdee);
   const protein_g = Number(
-    (profile.weight_kg * (profile.goal === 'lose' ? 1.5 : profile.goal === 'gain' ? 1.6 : 1.2)).toFixed(1),
+    (profile.weight_kg * (profile.goal === 'lose' ? 1.6 : profile.goal === 'gain' ? 1.8 : 1.3)).toFixed(1),
   );
   const fat_g = Number(((calories * 0.25) / 9).toFixed(1));
   const carbs_g = Math.max(100, Number(((calories - protein_g * 4 - fat_g * 9) / 4).toFixed(1)));
-  return { calories, protein_g, carbs_g, fat_g, veggies_g: 400 };
+  const hM = Math.max(1, profile.height_cm / 100);
+  const bmi = Number((profile.weight_kg / (hM * hM)).toFixed(1));
+  const water_ml = Math.round(profile.weight_kg * 33);
+  return { calories, protein_g, carbs_g, fat_g, veggies_g: 400, water_ml, bmi, bmr };
 }
 
 export function getRunMode(): AppRunMode {

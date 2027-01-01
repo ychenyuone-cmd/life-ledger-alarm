@@ -113,15 +113,21 @@ export interface NutritionToday {
 export interface UserProfile {
   height_cm: number;
   weight_kg: number;
+  target_weight_kg?: number;
   age: number;
   gender: 'male' | 'female';
   goal: 'lose' | 'maintain' | 'gain';
+  activity_level?: 'sedentary' | 'light' | 'moderate' | 'active';
+  dietary_notes?: string;
   targets: {
     calories: number;
     protein_g: number;
     carbs_g: number;
     fat_g: number;
     veggies_g: number;
+    water_ml?: number;
+    bmi?: number;
+    bmr?: number;
   };
 }
 
