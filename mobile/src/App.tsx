@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.5';
+const APP_VERSION = 'v0.6.6';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -286,10 +286,15 @@ export default function App() {
       return;
     }
     if (alarm.task_type === 'meal') {
-      const firstHome = nutrition?.recommendations.home_options[0] ?? null;
-      setMealModeTab('home');
-      setSelectedMeal(firstHome);
-      setMealCostInput(firstHome ? String(firstHome.est_cost) : '');
+      const firstCookable = nutrition?.recommendations.home_options.find(
+        (o) => (o.matched_pantry?.length || 0) > 0,
+      );
+      const firstTakeout = nutrition?.recommendations.takeout_options[0] ?? null;
+      const defaultTab = firstCookable ? 'home' : 'takeout';
+      const defaultOption = firstCookable ?? firstTakeout;
+      setMealModeTab(defaultTab);
+      setSelectedMeal(defaultOption);
+      setMealCostInput(defaultOption ? String(defaultOption.est_cost) : '');
       setMealModalAlarm(alarm);
       return;
     }
@@ -1830,6 +1835,21 @@ export default function App() {
               </button>
             </div>
             <div className="timeline-wrapper">
+              {mealModeTab === 'home' &&
+                !nutrition.recommendations.home_options.some((o) => (o.matched_pantry?.length || 0) > 0) && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      background: 'var(--red-soft)',
+                      color: 'var(--red)',
+                      fontSize: 12,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong>冰箱目前空空如也！</strong> 下面菜谱均缺主料，建议点选下方「+ 生成买菜日程」先去买菜，或切到「点外卖优选」。
+                  </div>
+                )}
               {(mealModeTab === 'home'
                 ? nutrition.recommendations.home_options
                 : nutrition.recommendations.takeout_options
@@ -1854,6 +1874,27 @@ export default function App() {
                       {opt.calories} kcal · 蛋白 {opt.protein_g}g · 蔬菜 {opt.veggies_g}g
                       {opt.cook_minutes ? ` · 约${opt.cook_minutes}分钟` : ''}
                     </div>
+                    {opt.mode === 'home' && (opt.to_buy?.length || 0) > 0 && (
+                      <div style={{ marginTop: 6 }}>
+                        <div style={{ fontSize: 11.5, color: 'var(--red)' }}>
+                          缺主料：{opt.to_buy?.join('、')}
+                        </div>
+                        <button
+                          className="btn btn-green"
+                          style={{ marginTop: 6, padding: '5px 10px', fontSize: 11.5 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleAddMissingToGrocery(
+                              opt.dish_name,
+                              opt.to_buy || [],
+                              opt.missing_seasonings || [],
+                            ).then(() => setMealModalAlarm(null));
+                          }}
+                        >
+                          先不做了，生成「去买菜」日程（15分钟后）
+                        </button>
+                      </div>
+                    )}
                     {isSel && (
                       <div
                         style={{

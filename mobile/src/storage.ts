@@ -585,16 +585,27 @@ export const store = {
           : [];
       return { ...r, matched_pantry, to_buy, missing_seasonings, missing_cookware };
     });
+    const homeAll = enriched.filter((r) => r.mode === 'home');
+    // 只有冰箱里有匹配到至少 1 种主料的菜，才算“当前家里能凑出来做”，按匹配数从高到低排
+    const cookableHome = homeAll
+      .filter((r) => (r.matched_pantry?.length || 0) > 0)
+      .sort((a, b) => (b.matched_pantry?.length || 0) - (a.matched_pantry?.length || 0));
+    const needBuyHome = homeAll.filter((r) => (r.matched_pantry?.length || 0) === 0);
+
     const hour = new Date().getHours();
     const meal_slot = hour < 10 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '加餐' : '晚餐';
     const pRatio = totals.protein_g / Math.max(1, targets.protein_g);
     const vRatio = totals.veggies_g / Math.max(1, targets.veggies_g);
-    const advice =
-      pRatio < vRatio && pRatio < 0.7
-        ? '今日优质蛋白偏低，建议本餐优先补充牛肉/鸡排/鲜虾/鸡蛋。'
-        : vRatio < 0.7
-          ? '今日膳食纤维不足，建议搭配至少 200g 西兰花/油麦菜/菜心。'
-          : `今日营养结构均衡，${pantryText ? '已优先结合你的冰箱库存推荐！' : '注意少油少盐即可。'}`;
+    let advice = '';
+    if (cookableHome.length === 0) {
+      advice = '冰箱目前空空（缺主料无法直接开火），建议先安排「去买菜」或本餐先点内蒙外卖！';
+    } else if (pRatio < vRatio && pRatio < 0.7) {
+      advice = '今日优质蛋白偏低，建议优先做含牛羊肉/鸡蛋的菜，已匹配你的冰箱库存。';
+    } else if (vRatio < 0.7) {
+      advice = '今日蔬菜膳食纤维不足，建议搭配大白菜/菠菜/黄瓜至少 200g。';
+    } else {
+      advice = '今日营养结构均衡，已优先匹配你冰箱里的现有食材！';
+    }
 
     return {
       date: today,
@@ -606,7 +617,7 @@ export const store = {
         meal_slot,
         advice,
         calories_remaining: Math.max(0, targets.calories - totals.calories),
-        home_options: enriched.filter((r) => r.mode === 'home'),
+        home_options: [...cookableHome, ...needBuyHome],
         takeout_options: enriched.filter((r) => r.mode === 'takeout'),
       },
     };
