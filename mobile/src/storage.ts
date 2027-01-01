@@ -803,6 +803,82 @@ export const store = {
     saveLocal(db);
   },
 
+  getSmartGroceryRecommendation(): {
+    pantrySummary: string[];
+    seasoningSummary: string[];
+    targetDishes: string[];
+    buyMain: string[];
+    buySeasonings: string[];
+    checklist: string[];
+    reason: string;
+  } {
+    const db = loadLocal();
+    const pantryNames = db.pantry.map((p) => p.name);
+    const mySeasonings = db.seasonings || [];
+    const homeRecipes = RICH_RECIPES.filter((r) => r.mode === 'home');
+
+    const analyzed = homeRecipes.map((r) => {
+      const mainItems = r.ingredients_detail.filter((i) => i.group === '主料');
+      const matched = mainItems.filter((i) =>
+        pantryNames.some((p) => i.name.includes(p) || p.includes(i.name)),
+      );
+      const missingMain = mainItems
+        .filter((i) => !matched.includes(i))
+        .map((i) => `${i.name} ${i.amount}`);
+      const missingSeas = r.ingredients_detail
+        .filter((i) => i.group === '调料' && !mySeasonings.some((s) => i.name.includes(s)))
+        .map((i) => `${i.name} ${i.amount}`);
+      return {
+        recipe: r,
+        matchedCount: matched.length,
+        matchedNames: matched.map((m) => m.name),
+        missingMain,
+        missingSeas,
+      };
+    });
+
+    const withStock = analyzed
+      .filter((x) => x.matchedCount > 0 && x.missingMain.length > 0)
+      .sort((a, b) => a.missingMain.length - b.missingMain.length || a.missingSeas.length - b.missingSeas.length);
+    const emptyFallback = analyzed
+      .filter((x) => x.missingMain.length > 0)
+      .sort((a, b) => a.missingSeas.length - b.missingSeas.length || a.missingMain.length - b.missingMain.length);
+
+    const picked = withStock.length > 0 ? withStock.slice(0, 2) : emptyFallback.slice(0, 1);
+
+    const buyMainSet = new Set<string>();
+    const buySeasSet = new Set<string>();
+    const targetDishes: string[] = [];
+    for (const p of picked) {
+      targetDishes.push(p.recipe.dish_name.split('配')[0]);
+      p.missingMain.forEach((m) => buyMainSet.add(m));
+      p.missingSeas.forEach((s) => buySeasSet.add(s));
+    }
+
+    const buyMain = Array.from(buyMainSet);
+    const buySeasonings = Array.from(buySeasSet);
+    const checklist = [...buyMain, ...buySeasonings.map((s) => `调料:${s}`)];
+
+    let reason = '';
+    if (picked.length > 0 && picked[0].matchedCount > 0) {
+      reason = `冰箱已有「${picked[0].matchedNames.join('、')}」，补齐 ${buyMain.join('、') || '调料'} 即可做「${targetDishes.join('、')}」`;
+    } else if (pantryNames.length === 0) {
+      reason = `冰箱当前空空，结合你现有 ${mySeasonings.length} 种调料，推荐买以上食材做「${targetDishes.join('、')}」`;
+    } else {
+      reason = `冰箱食材已齐，可按需补充常备鸡蛋、时令绿叶菜或水果`;
+    }
+
+    return {
+      pantrySummary: pantryNames,
+      seasoningSummary: mySeasonings,
+      targetDishes,
+      buyMain,
+      buySeasonings,
+      checklist,
+      reason,
+    };
+  },
+
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
     const text = rawText.trim();
     if (getRunMode() === 'online') {
@@ -869,24 +945,10 @@ export const store = {
       const picked = useTomorrow ? template : upcomingToday;
 
       // 根据当前冰箱与调料库，自动计算今晚做饭需要买的具体菜品（精确到g）
-      const dbNow = loadLocal();
-      const mySeasonings = dbNow.seasonings || [];
-      const dinnerRecipe = RICH_RECIPES.find((r) => r.mode === 'home') || RICH_RECIPES[0];
-      const missingMain = dinnerRecipe.ingredients_detail
-        .filter(
-          (i) =>
-            i.group === '主料' &&
-            !dbNow.pantry.some((p) => i.name.includes(p.name) || p.name.includes(i.name)),
-        )
-        .map((i) => `${i.name} ${i.amount}`);
-      const missingSeas = dinnerRecipe.ingredients_detail
-        .filter((i) => i.group === '调料' && !mySeasonings.some((s) => i.name.includes(s)))
-        .map((i) => `调料:${i.name} ${i.amount}`);
-      const groceryChecklist = [...missingMain, ...missingSeas];
+      const rec = this.getSmartGroceryRecommendation();
+      const groceryChecklist = rec.checklist;
       const groceryDesc =
-        groceryChecklist.length > 0
-          ? `今晚做「${dinnerRecipe.dish_name.split('配')[0]}」，需买：${groceryChecklist.join('、')}`
-          : '冰箱食材已齐，可顺路补充水果或鸡蛋';
+        groceryChecklist.length > 0 ? rec.reason : '冰箱食材与调料已齐，可顺路补充水果或鸡蛋';
 
       // 为特产代销、跑单与买菜等日程附带可勾选子任务清单，并严格跳过已冲突的时段
       let addedCount = 0;

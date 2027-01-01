@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.6';
+const APP_VERSION = 'v0.8.7';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -152,6 +152,7 @@ export default function App() {
   const [alarmRemind, setAlarmRemind] = useState(true);
   const [alarmLead, setAlarmLead] = useState(0);
   const [alarmAmount, setAlarmAmount] = useState('');
+  const [alarmSubtasks, setAlarmSubtasks] = useState<Array<{ id: string; title: string; done: boolean }>>([]);
 
   // 上一任务结果填写状态（下一日程开始时承接）
   const [prevResultAmount, setPrevResultAmount] = useState('');
@@ -1524,6 +1525,40 @@ export default function App() {
               );
             })()}
           </div>
+
+          {(() => {
+            const rec = store.getSmartGroceryRecommendation();
+            return (
+              <div className="timeline-card" style={{ marginTop: 12, borderColor: 'rgba(5, 150, 105, 0.28)' }}>
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>🛒 智能买菜推荐（关联冰箱 + 调料）</span>
+                  <span style={{ fontSize: 11, color: 'var(--green)', fontWeight: 600 }}>
+                    冰箱 {rec.pantrySummary.length}样 · 调料 {rec.seasoningSummary.length}种
+                  </span>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{rec.reason}</div>
+                {rec.checklist.length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text)' }}>
+                    <strong>建议采购：</strong>
+                    {rec.checklist.join('、')}
+                  </div>
+                )}
+                <button
+                  className="btn btn-green"
+                  style={{ width: '100%', marginTop: 10 }}
+                  onClick={() =>
+                    void handleAddMissingToGrocery(
+                      rec.targetDishes.join('、') || '今日家常菜',
+                      rec.buyMain,
+                      rec.buySeasonings,
+                    )
+                  }
+                >
+                  + 一键生成「去买菜」日程（带采购清单）
+                </button>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2888,6 +2923,53 @@ export default function App() {
               value={alarmTitle}
               onChange={(e) => setAlarmTitle(e.target.value)}
             />
+            {alarmType === 'grocery' && (() => {
+              const rec = store.getSmartGroceryRecommendation();
+              return (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'var(--green-soft)',
+                    border: '1px solid rgba(5, 150, 105, 0.25)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: 'var(--green)', marginBottom: 4 }}>
+                    🥬 智能推荐买菜（冰箱 {rec.pantrySummary.length} 样 · 调料 {rec.seasoningSummary.length} 种）
+                  </div>
+                  <div style={{ color: 'var(--text)', lineHeight: 1.45 }}>{rec.reason}</div>
+                  {rec.checklist.length > 0 && (
+                    <div style={{ color: 'var(--muted)', marginTop: 4 }}>
+                      建议清单：{rec.checklist.join('、')}
+                    </div>
+                  )}
+                  <button
+                    className="btn btn-green"
+                    style={{ marginTop: 8, padding: '6px 12px', fontSize: 12, width: '100%' }}
+                    onClick={() => {
+                      setAlarmTitle(
+                        rec.targetDishes.length > 0
+                          ? `买菜做「${rec.targetDishes.join('、')}」`
+                          : '去买菜补货',
+                      );
+                      setAlarmDesc(rec.reason);
+                      setAlarmSubtasks(
+                        rec.checklist.map((item, idx) => ({
+                          id: `g_${Date.now()}_${idx}`,
+                          title: item,
+                          done: false,
+                        })),
+                      );
+                      showToast('已根据冰箱与调料库填入买菜清单');
+                    }}
+                  >
+                    一键填入推荐买菜清单（含精确克数）
+                  </button>
+                </div>
+              );
+            })()}
             <textarea
               className="input"
               rows={2}
@@ -3010,6 +3092,7 @@ export default function App() {
                       remind_at: alarmTime,
                       end_at: alarmEndTime,
                       snooze_minutes: alarmSnooze,
+                      subtasks: alarmSubtasks.length > 0 ? alarmSubtasks : undefined,
                       amount: parsedAmount > 0 ? parsedAmount : undefined,
                       tx_type: parsedAmount > 0 ? 'expense' : undefined,
                       category: alarmType === 'grocery' ? '买菜' : alarmType === 'meal' ? '餐饮' : '账单',
@@ -3018,6 +3101,7 @@ export default function App() {
                       setAlarmTitle('');
                       setAlarmDesc('');
                       setAlarmAmount('');
+                      setAlarmSubtasks([]);
                       setShowAddAlarm(false);
                       showToast('已添加到生活时间轴');
                       void refreshAll();

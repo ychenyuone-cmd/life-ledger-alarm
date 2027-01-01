@@ -1,5 +1,5 @@
 {
-  "webVersion": "v0.8.6",
+  "webVersion": "v0.8.7",
   "apkVersion": "1.8.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
   "notes": "完善子任务流转逻辑：接受则为当前任务子任务，不接受则自动转为独立新任务"
