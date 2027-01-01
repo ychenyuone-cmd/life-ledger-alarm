@@ -5,7 +5,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ChefHat,
-  Clock,
   Moon,
   PieChart,
   Plus,
@@ -51,17 +50,28 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.3.3';
-const REPO_ACTIONS_URL = 'https://life-ledger-alarm.vercel.app';
+const APP_VERSION = 'v0.4.0';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
 const SCENE_META: Record<TaskType, { label: string; cls: string }> = {
   grocery: { label: '买菜采购', cls: 'tag-grocery' },
   meal: { label: '膳食提醒', cls: 'tag-meal' },
-  bill: { label: '账单缴费', cls: 'tag-bill' },
+  bill: { label: '收支账单', cls: 'tag-bill' },
   general: { label: '日常安排', cls: 'tag-general' },
 };
+
+function offsetLocalIso(minutesLater: number): string {
+  const d = new Date(Date.now() + minutesLater * 60000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function targetHourIso(hour: number, minute = 0): string {
+  const d = new Date();
+  d.setHours(hour, minute, 0, 0);
+  if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('timeline');
@@ -79,45 +89,35 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
-  // 一句话智能快记
   const [quickText, setQuickText] = useState('');
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null);
 
-  // 弹窗
   const [showAddAlarm, setShowAddAlarm] = useState(false);
   const [showAddTx, setShowAddTx] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [groceryModalAlarm, setGroceryModalAlarm] = useState<AlarmItem | null>(null);
   const [mealModalAlarm, setMealModalAlarm] = useState<AlarmItem | null>(null);
 
-  // 买菜表单
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
   const [groceryCustom, setGroceryCustom] = useState('');
   const [groceryCost, setGroceryCost] = useState('');
 
-  // 吃饭表单
   const [mealModeTab, setMealModeTab] = useState<'home' | 'takeout'>('home');
   const [selectedMeal, setSelectedMeal] = useState<MealOption | null>(null);
   const [mealCostInput, setMealCostInput] = useState('');
 
-  // 新建日程表单
   const [alarmTitle, setAlarmTitle] = useState('');
   const [alarmType, setAlarmType] = useState<TaskType>('general');
-  const [alarmTime, setAlarmTime] = useState(() => {
-    const d = new Date(Date.now() + 15 * 60000);
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  });
+  const [alarmTime, setAlarmTime] = useState(() => offsetLocalIso(30));
   const [alarmSnooze, setAlarmSnooze] = useState(10);
   const [alarmAmount, setAlarmAmount] = useState('');
 
-  // 记账表单
   const [txType, setTxType] = useState<'expense' | 'income'>('expense');
   const [txAmount, setTxAmount] = useState('');
   const [txCategory, setTxCategory] = useState('餐饮');
   const [txAccount, setTxAccount] = useState('微信');
   const [txNote, setTxNote] = useState('');
 
-  // 身体档案表单
   const [profHeight, setProfHeight] = useState(172);
   const [profWeight, setProfWeight] = useState(65);
   const [profAge, setProfAge] = useState(28);
@@ -135,7 +135,7 @@ export default function App() {
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(''), 2600);
+    window.setTimeout(() => setToastMsg(''), 2500);
   };
 
   const refreshAll = useCallback(async () => {
@@ -164,7 +164,7 @@ export default function App() {
       setErrorMsg('');
       void syncNativeAlarms(alarmData);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '无法连接后端服务（可切换为本地离线模式）');
+      setErrorMsg(err instanceof Error ? err.message : '无法连接后端服务');
     }
   }, [currentMonth]);
 
@@ -179,11 +179,8 @@ export default function App() {
   useEffect(() => {
     void refreshAll();
     void setupNativeNotifications(async (actionId, alarmId) => {
-      if (actionId === 'complete') {
-        await store.completeAlarm(alarmId);
-      } else if (actionId === 'snooze') {
-        await store.snoozeAlarm(alarmId);
-      }
+      if (actionId === 'complete') await store.completeAlarm(alarmId);
+      else if (actionId === 'snooze') await store.snoozeAlarm(alarmId);
       await refreshAll();
     });
   }, [refreshAll]);
@@ -224,7 +221,10 @@ export default function App() {
       setMealModalAlarm(alarm);
       return;
     }
-    void store.completeAlarm(alarm.id).then(refreshAll);
+    void store.completeAlarm(alarm.id).then(() => {
+      showToast('已完成该日程');
+      void refreshAll();
+    });
   };
 
   const handleQuickSubmit = async () => {
@@ -282,51 +282,14 @@ export default function App() {
   };
 
   const handleAddMissingToGrocery = async (missing: string[]) => {
-    const tomorrow = new Date(Date.now() + 18 * 3600000);
-    const remindAt = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
     await store.createAlarm({
       title: `补买食材：${missing.join('、')}`,
       description: '由科学菜单缺菜清单自动生成',
       task_type: 'grocery',
-      remind_at: remindAt,
+      remind_at: targetHourIso(16, 40),
     });
     showToast(`已生成买菜日程：${missing.join('、')}`);
     await refreshAll();
-  };
-
-  const seedDemoTimeline = async () => {
-    const now = Date.now();
-    const fmt = (offsetMin: number) => {
-      const d = new Date(now + offsetMin * 60000);
-      return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    };
-    await Promise.all([
-      store.createAlarm({
-        title: '去生鲜超市买菜',
-        description: '点完成后可直接勾选买了啥 & 花了多少钱',
-        task_type: 'grocery',
-        remind_at: fmt(15),
-      }),
-      store.createAlarm({
-        title: '该吃营养正餐啦',
-        description: '点开看今天推荐自己做还是外卖，含详细菜谱',
-        task_type: 'meal',
-        remind_at: fmt(60),
-      }),
-      store.createAlarm({
-        title: '信用卡月度还款',
-        description: '完成即自动入账',
-        task_type: 'bill',
-        remind_at: fmt(120),
-        amount: 1280,
-        tx_type: 'expense',
-        category: '还款',
-      }),
-    ]);
-    await refreshAll();
-    setTab('timeline');
   };
 
   const expiringItems = useMemo(
@@ -339,6 +302,34 @@ export default function App() {
     [summary],
   );
 
+  // SVG 环形图分段计算
+  const donutSegments = useMemo(() => {
+    const total = summary?.total_expense || 0;
+    if (total <= 0) return [];
+    const radius = 36;
+    const circumference = 2 * Math.PI * radius;
+    let offset = 0;
+    return expenseCategories.map((cat, idx) => {
+      const ratio = cat.total / total;
+      const dash = ratio * circumference;
+      const seg = {
+        ...cat,
+        pct: Math.round(ratio * 100),
+        color: CHART_COLORS[idx % CHART_COLORS.length],
+        dasharray: `${dash} ${circumference - dash}`,
+        dashoffset: -offset,
+      };
+      offset += dash;
+      return seg;
+    });
+  }, [expenseCategories, summary?.total_expense]);
+
+  const calPct = useMemo(() => {
+    const target = nutrition?.targets.calories || 2000;
+    const val = nutrition?.totals.calories || 0;
+    return Math.min(100, Math.round((val / target) * 100));
+  }, [nutrition]);
+
   const doneCount = alarms.filter((a) => a.status === 'done').length;
   const budgetPct = useMemo(() => {
     if (!summary?.budget_limit || summary.budget_limit <= 0) return 0;
@@ -347,6 +338,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {toastMsg ? <div className="toast-pill">{toastMsg}</div> : null}
+
       {/* 顶部栏 */}
       <div className="header-bar">
         <div>
@@ -369,7 +362,6 @@ export default function App() {
               color: runMode === 'online' ? 'var(--primary)' : 'var(--green)',
             }}
             onClick={toggleRunMode}
-            title="点击切换本地/在线模式"
           >
             {runMode === 'online' ? '在线智能' : '本地离线'}
           </button>
@@ -381,22 +373,6 @@ export default function App() {
           </button>
         </div>
       </div>
-
-      {toastMsg ? (
-        <div
-          style={{
-            background: 'var(--green)',
-            color: '#fff',
-            padding: '10px 14px',
-            borderRadius: 14,
-            fontSize: 13,
-            fontWeight: 600,
-            marginBottom: 12,
-          }}
-        >
-          {toastMsg}
-        </div>
-      ) : null}
 
       {/* 三联 Bento 概览 */}
       <div className="bento-grid">
@@ -415,53 +391,56 @@ export default function App() {
           <div className="bento-hint">目标 {nutrition?.targets.calories ?? 2000} kcal</div>
         </div>
         <div className="bento-card" onClick={() => setTab('ledger')}>
-          <div className="bento-label">本月支出</div>
-          <div className="bento-val" style={{ color: 'var(--green)' }}>
-            ¥{summary ? Math.round(summary.total_expense) : 0}
+          <div className="bento-label">本月净结余</div>
+          <div
+            className="bento-val"
+            style={{ color: (summary?.balance ?? 0) >= 0 ? 'var(--green)' : 'var(--red)' }}
+          >
+            ¥{summary ? Math.round(summary.balance) : 0}
           </div>
           <div className="bento-hint">
-            {summary?.budget_limit ? `余 ¥${Math.round(summary.budget_remaining ?? 0)}` : '未设预算'}
+            收 ¥{Math.round(summary?.total_income ?? 0)} · 支 ¥{Math.round(summary?.total_expense ?? 0)}
           </div>
         </div>
       </div>
 
-      {/* 统一智能指令 / 快记条 */}
+      {/* 统一智能指令 / 快记栏 */}
       <div className="quick-bar">
         <input
-          placeholder="如“安排今天日常”/“跑单赚了180”/“特产代销65”"
+          placeholder="说一句话：如“安排今天日常”/“跑单赚了180”"
           value={quickText}
           onChange={(e) => setQuickText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleQuickSubmit();
           }}
         />
-        <button className="btn btn-primary" style={{ padding: '7px 11px' }} onClick={() => void handleQuickSubmit()}>
+        <button className="btn btn-primary" style={{ padding: '8px 12px', borderRadius: 12 }} onClick={() => void handleQuickSubmit()}>
           <Send size={14} />
         </button>
       </div>
 
       {errorMsg ? (
         <div className="timeline-card" style={{ marginBottom: 14, color: 'var(--red)', fontSize: 13 }}>
-          连接提示：{errorMsg}
+          {errorMsg}
         </div>
       ) : null}
 
-      {/* Tab 1: 今日生活流 */}
+      {/* Tab 1: 真时间轴生活流 */}
       {tab === 'timeline' && (
         <div>
-          {dailyBrief && dailyBrief.insights.length > 0 && (
+          {dailyBrief && runMode === 'online' && dailyBrief.insights.length > 0 && (
             <div
               className="timeline-card"
               style={{
                 marginBottom: 12,
-                background: runMode === 'online' ? 'var(--primary-soft)' : 'var(--surface-soft)',
-                borderColor: runMode === 'online' ? '#93c5fd' : 'var(--border)',
-                fontSize: 12,
+                background: 'var(--primary-soft)',
+                borderColor: 'rgba(37, 99, 235, 0.25)',
+                fontSize: 12.5,
                 lineHeight: 1.6,
               }}
             >
               <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--primary)' }}>
-                {runMode === 'online' ? '后台 AI 今日简报' : '本地离线模式'}
+                后台 AI 今日简报
               </div>
               {dailyBrief.insights.map((line, i) => (
                 <div key={i}>• {line}</div>
@@ -475,8 +454,8 @@ export default function App() {
               style={{
                 marginBottom: 12,
                 background: 'var(--orange-soft)',
-                borderColor: 'var(--orange)',
-                fontSize: 13,
+                borderColor: 'rgba(234, 88, 12, 0.3)',
+                fontSize: 12.5,
               }}
               onClick={() => setTab('nutrition')}
             >
@@ -490,127 +469,188 @@ export default function App() {
               <CalendarClock size={18} color="var(--primary)" /> 今日生活时间轴
             </span>
             {alarms.length === 0 && (
-              <button className="btn btn-soft" style={{ fontSize: 12 }} onClick={() => void seedDemoTimeline()}>
-                <Sparkles size={14} /> 导入示例日程
+              <button
+                className="btn btn-soft"
+                style={{ fontSize: 12, padding: '7px 11px' }}
+                onClick={() =>
+                  void store.runAiCommand('安排今天日常').then((r) => {
+                    showToast(r.message);
+                    void refreshAll();
+                  })
+                }
+              >
+                <Sparkles size={14} color="var(--primary)" /> 一键排全天
               </button>
             )}
           </div>
 
-          <div className="timeline-list">
-            {alarms.length === 0 ? (
-              <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 26 }}>
-                今天还没有安排～<br />
-                点击右上角 <strong>+ 新建</strong>，或点上方 <strong>导入示例日程</strong> 体验全套联动！
-              </div>
-            ) : (
-              alarms.map((alarm) => {
+          {alarms.length === 0 ? (
+            <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
+              今天还没有安排哦～<br />
+              点击右上角 <strong>一键排全天</strong>，或上方输入 <strong>“安排今天日常”</strong> 立即生成午晚高峰跑单与特产代销计划！
+            </div>
+          ) : (
+            <div className="timeline-wrapper">
+              {alarms.map((alarm, idx) => {
                 const isOverdue =
                   alarm.status !== 'done' && new Date(alarm.remind_at).getTime() <= Date.now();
                 const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
+                const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
+                const isLast = idx === alarms.length - 1;
                 return (
-                  <div
-                    key={alarm.id}
-                    className={`timeline-card ${isOverdue ? 'overdue' : ''} ${
-                      alarm.status === 'done' ? 'done' : ''
-                    }`}
-                  >
-                    <div className="row-between">
-                      <span className={`scene-tag ${scene.cls}`}>
-                        {alarm.task_type === 'grocery' && <ShoppingBasket size={12} />}
-                        {alarm.task_type === 'meal' && <Utensils size={12} />}
-                        {alarm.task_type === 'bill' && <Receipt size={12} />}
-                        {alarm.task_type === 'general' && <BellRing size={12} />}
-                        {scene.label}
-                      </span>
+                  <div key={alarm.id} className="tl-row">
+                    <div className="tl-axis">
+                      <span className="tl-time">{timeStr}</span>
                       <span
-                        className={`status-pill ${
+                        className={`tl-dot ${
                           alarm.status === 'done' ? 'done' : isOverdue ? 'overdue' : ''
                         }`}
+                      />
+                      {!isLast && <span className="tl-line" />}
+                    </div>
+                    <div className="tl-content">
+                      <div
+                        className={`timeline-card ${isOverdue ? 'overdue' : ''} ${
+                          alarm.status === 'done' ? 'done' : ''
+                        }`}
                       >
-                        {alarm.status === 'done'
-                          ? '已完成'
-                          : isOverdue
-                            ? '已到点未完成'
-                            : alarm.status === 'snoozed'
-                              ? `已推迟 ${alarm.remind_count} 次`
-                              : '待执行'}
-                      </span>
-                    </div>
+                        <div className="row-between">
+                          <span className={`scene-tag ${scene.cls}`}>
+                            {alarm.task_type === 'grocery' && <ShoppingBasket size={12} />}
+                            {alarm.task_type === 'meal' && <Utensils size={12} />}
+                            {alarm.task_type === 'bill' && <Receipt size={12} />}
+                            {alarm.task_type === 'general' && <BellRing size={12} />}
+                            {scene.label}
+                          </span>
+                          <span
+                            className={`status-pill ${
+                              alarm.status === 'done' ? 'done' : isOverdue ? 'overdue' : ''
+                            }`}
+                          >
+                            {alarm.status === 'done'
+                              ? '已完成'
+                              : isOverdue
+                                ? '已到点'
+                                : alarm.status === 'snoozed'
+                                  ? `推迟${alarm.remind_count}次`
+                                  : '待执行'}
+                          </span>
+                        </div>
 
-                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 10 }}>{alarm.title}</div>
-                    {alarm.description ? (
-                      <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4 }}>{alarm.description}</div>
-                    ) : null}
+                        <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{alarm.title}</div>
+                        {alarm.description ? (
+                          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                            {alarm.description}
+                          </div>
+                        ) : null}
 
-                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 8 }}>
-                      <Clock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                      {alarm.remind_at.replace('T', ' ').slice(5, 16)}
-                      {alarm.amount ? ` · 预设 ¥${alarm.amount}` : ''}
-                    </div>
-
-                    {alarm.status !== 'done' && (
-                      <div className="btn-row">
-                        <button
-                          className={`btn ${
-                            alarm.task_type === 'meal'
-                              ? 'btn-orange'
-                              : alarm.task_type === 'grocery'
-                                ? 'btn-green'
-                                : 'btn-primary'
-                          }`}
-                          style={{ flex: 1 }}
-                          onClick={() => openSmartComplete(alarm)}
-                        >
-                          <CheckCircle2 size={15} />
-                          {alarm.task_type === 'grocery'
-                            ? '完成并记菜账'
-                            : alarm.task_type === 'meal'
-                              ? '看推荐菜单并打卡'
-                              : '完成'}
-                        </button>
-                        <button
-                          className="btn btn-soft"
-                          onClick={() => void store.snoozeAlarm(alarm.id).then(refreshAll)}
-                        >
-                          推迟 {alarm.snooze_minutes}m
-                        </button>
-                        <button
-                          className="btn btn-danger-soft"
-                          onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {alarm.status !== 'done' && (
+                          <div className="btn-row">
+                            <button
+                              className={`btn ${
+                                alarm.task_type === 'meal'
+                                  ? 'btn-orange'
+                                  : alarm.task_type === 'grocery'
+                                    ? 'btn-green'
+                                    : 'btn-primary'
+                              }`}
+                              style={{ flex: 1, padding: '9px 10px' }}
+                              onClick={() => openSmartComplete(alarm)}
+                            >
+                              <CheckCircle2 size={15} />
+                              {alarm.task_type === 'grocery'
+                                ? '完成并记菜账'
+                                : alarm.task_type === 'meal'
+                                  ? '看菜单并打卡'
+                                  : '完成'}
+                            </button>
+                            <button
+                              className="btn btn-soft"
+                              style={{ padding: '9px 11px' }}
+                              onClick={() =>
+                                void store.snoozeAlarm(alarm.id).then(() => {
+                                  showToast(`已推迟 ${alarm.snooze_minutes} 分钟`);
+                                  void refreshAll();
+                                })
+                              }
+                            >
+                              推迟
+                            </button>
+                            <button
+                              className="btn btn-danger-soft"
+                              style={{ padding: '9px 10px' }}
+                              onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Tab 2: 科学营养搭配 & 冰箱 */}
+      {/* Tab 2: 科学营养搭配 & 热量圆环 */}
       {tab === 'nutrition' && (
         <div>
           <div className="hero-card">
             <div className="row-between">
-              <span style={{ fontSize: 13, color: '#cbd5e1' }}>
-                个人科学营养目标（{profile?.goal === 'lose' ? '减脂' : profile?.goal === 'gain' ? '增肌' : '均衡'}）
-              </span>
-              <button
-                className="btn"
-                style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setShowProfileModal(true)}
-              >
-                调整身体档案
-              </button>
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 600, marginTop: 10, lineHeight: 1.5 }}>
-              {nutrition?.recommendations.advice}
-            </div>
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 8 }}>
-              下一餐：{nutrition?.recommendations.meal_slot} · 剩余额度 {nutrition?.recommendations.calories_remaining} kcal
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  个人科学膳食（{profile?.goal === 'lose' ? '减脂' : profile?.goal === 'gain' ? '增肌' : '均衡'}）
+                </div>
+                <div style={{ fontSize: 14.5, fontWeight: 600, marginTop: 8, lineHeight: 1.5 }}>
+                  {nutrition?.recommendations.advice}
+                </div>
+                <button
+                  className="btn"
+                  style={{
+                    marginTop: 10,
+                    background: 'rgba(255,255,255,0.14)',
+                    color: '#fff',
+                    padding: '5px 11px',
+                    fontSize: 11.5,
+                  }}
+                  onClick={() => setShowProfileModal(true)}
+                >
+                  调整身体档案
+                </button>
+              </div>
+              {/* 热量圆环 */}
+              <div style={{ position: 'relative', width: 84, height: 84, flexShrink: 0 }}>
+                <svg width="84" height="84" viewBox="0 0 84 84">
+                  <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="8" />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="34"
+                    fill="none"
+                    stroke="#fb923c"
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={`${(calPct / 100) * 213.6} 213.6`}
+                    transform="rotate(-90 42 42)"
+                  />
+                </svg>
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <strong style={{ fontSize: 15 }}>{calPct}%</strong>
+                  <span style={{ fontSize: 10, color: '#cbd5e1' }}>热量</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -643,7 +683,7 @@ export default function App() {
               <ChefHat size={17} color="var(--orange)" /> 科学推荐菜单 & 做法
             </span>
           </div>
-          <div className="timeline-list">
+          <div className="timeline-wrapper">
             {[
               ...(nutrition?.recommendations.home_options || []),
               ...(nutrition?.recommendations.takeout_options || []),
@@ -728,7 +768,7 @@ export default function App() {
                           })
                       }
                     >
-                      吃了这顿（同步营养+记账）
+                      吃了这顿（同步记账）
                     </button>
                   </div>
                 </div>
@@ -774,7 +814,6 @@ export default function App() {
                     key={item.id}
                     className="chip selected"
                     onClick={() => void store.consumePantry(item.id).then(refreshAll)}
-                    title="点击标记已用完"
                   >
                     {item.name}
                     {item.days_left !== null && item.days_left !== undefined ? `(${item.days_left}天)` : ''} ×
@@ -786,17 +825,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Tab 3: 账本与财务统计 */}
+      {/* Tab 3: 账本与环形统计图 */}
       {tab === 'ledger' && (
         <div>
           <div className="hero-card">
             <div className="row-between">
-              <span style={{ fontSize: 13, color: '#cbd5e1' }}>{currentMonth} 月度结余</span>
+              <span style={{ fontSize: 13, color: '#cbd5e1' }}>{currentMonth} 月度净结余</span>
               <button
                 className="btn"
                 style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '5px 10px', fontSize: 12 }}
                 onClick={() => {
-                  const raw = window.prompt('设置本月预算（元）：', String(summary?.budget_limit ?? 3000));
+                  const raw = window.prompt('设置本月支出预算（元）：', String(summary?.budget_limit ?? 3000));
                   if (raw && !Number.isNaN(Number(raw))) {
                     void store.setBudget(Number(raw), currentMonth).then(refreshAll);
                   }
@@ -805,12 +844,12 @@ export default function App() {
                 {summary?.budget_limit ? `预算 ¥${summary.budget_limit}` : '设置预算'}
               </button>
             </div>
-            <div style={{ fontSize: 30, fontWeight: 700, margin: '8px 0' }}>
+            <div style={{ fontSize: 30, fontWeight: 800, margin: '8px 0' }}>
               ¥ {summary ? summary.balance.toFixed(2) : '0.00'}
             </div>
             <div className="row-between" style={{ fontSize: 13, color: '#cbd5e1' }}>
-              <span>支出 ¥{summary?.total_expense.toFixed(2) ?? '0.00'}</span>
-              <span>收入 ¥{summary?.total_income.toFixed(2) ?? '0.00'}</span>
+              <span>总收入 ¥{summary?.total_income.toFixed(2) ?? '0.00'}</span>
+              <span>总支出 ¥{summary?.total_expense.toFixed(2) ?? '0.00'}</span>
             </div>
             {summary?.budget_limit ? (
               <div style={{ marginTop: 10 }}>
@@ -827,34 +866,50 @@ export default function App() {
             ) : null}
           </div>
 
-          {/* 分类支出可视化统计卡 */}
-          {expenseCategories.length > 0 && (
+          {donutSegments.length > 0 && (
             <div className="timeline-card" style={{ marginBottom: 14 }}>
-              <div className="section-title" style={{ marginBottom: 10, fontSize: 15 }}>
-                <PieChart size={16} color="var(--primary)" /> 支出分类占比
+              <div className="section-title" style={{ marginBottom: 12, fontSize: 15 }}>
+                <PieChart size={16} color="var(--primary)" /> 支出分类环形图
               </div>
-              {expenseCategories.map((cat, idx) => {
-                const pct = summary?.total_expense
-                  ? Math.round((cat.total / summary.total_expense) * 100)
-                  : 0;
-                return (
-                  <div key={cat.category} style={{ marginBottom: 8 }}>
-                    <div className="row-between" style={{ fontSize: 12 }}>
-                      <span>{cat.category}</span>
-                      <span>¥{cat.total.toFixed(2)} ({pct}%)</span>
+              <div className="row-between" style={{ alignItems: 'center', gap: 16 }}>
+                <svg width="96" height="96" viewBox="0 0 96 96" style={{ flexShrink: 0 }}>
+                  {donutSegments.map((seg) => (
+                    <circle
+                      key={seg.category}
+                      cx="48"
+                      cy="48"
+                      r="36"
+                      fill="none"
+                      stroke={seg.color}
+                      strokeWidth="12"
+                      strokeDasharray={seg.dasharray}
+                      strokeDashoffset={seg.dashoffset}
+                      transform="rotate(-90 48 48)"
+                    />
+                  ))}
+                </svg>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {donutSegments.map((seg) => (
+                    <div key={seg.category} className="row-between" style={{ fontSize: 12 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: '50%',
+                            background: seg.color,
+                            display: 'inline-block',
+                          }}
+                        />
+                        {seg.category}
+                      </span>
+                      <strong>
+                        ¥{seg.total} ({seg.pct}%)
+                      </strong>
                     </div>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{
-                          width: `${pct}%`,
-                          background: CHART_COLORS[idx % CHART_COLORS.length],
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -867,10 +922,10 @@ export default function App() {
             </button>
           </div>
 
-          <div className="timeline-list">
+          <div className="timeline-wrapper">
             {transactions.length === 0 ? (
               <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)' }}>
-                暂无记账记录，可用上方“一句话快记”或完成买菜/吃饭日程同步。
+                暂无记账记录，试试顶部输入“跑单赚了180”或“特产代销利润65”。
               </div>
             ) : (
               transactions.map((tx) => (
@@ -921,16 +976,16 @@ export default function App() {
           <div className="timeline-card" style={{ marginBottom: 12 }}>
             <div className="row-between">
               <div>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>应用版本 {APP_VERSION}</div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>小满生活 {APP_VERSION}</div>
                 <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                  含午晚高峰跑单 + 特产代销模板
+                  已接通云端热更新 · 午晚高峰跑单 × 特产代销版
                 </div>
               </div>
               <button
                 className="btn btn-primary"
                 onClick={() => {
                   showToast('正在从云端同步最新界面…');
-                  window.setTimeout(() => window.location.reload(), 500);
+                  window.setTimeout(() => window.location.reload(), 400);
                 }}
               >
                 刷新最新版
@@ -939,18 +994,8 @@ export default function App() {
           </div>
 
           <div className="timeline-card" style={{ marginBottom: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>选择运行模式</div>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>运行模式</div>
             <div className="chip-group" style={{ marginTop: 0 }}>
-              <button
-                className={`chip ${runMode === 'online' ? 'selected' : ''}`}
-                onClick={() => {
-                  setRunMode('online');
-                  setRunModeState('online');
-                  void refreshAll();
-                }}
-              >
-                在线智能模式（后台分析 + 云同步）
-              </button>
               <button
                 className={`chip ${runMode === 'local' ? 'selected' : ''}`}
                 onClick={() => {
@@ -959,23 +1004,28 @@ export default function App() {
                   void refreshAll();
                 }}
               >
-                纯本地离线模式（断网可用）
+                纯本地离线模式（推荐，无需后端）
               </button>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 8 }}>
-              {runMode === 'online'
-                ? '当前由后台服务器负责智能简报、营养缺口分析与多端/Agent 同步。'
-                : '当前完全运行在手机本地存储中，不依赖网络与后台服务器。'}
+              <button
+                className={`chip ${runMode === 'online' ? 'selected' : ''}`}
+                onClick={() => {
+                  setRunMode('online');
+                  setRunModeState('online');
+                  void refreshAll();
+                }}
+              >
+                在线智能模式（连电脑后端）
+              </button>
             </div>
           </div>
 
           <div className="timeline-card">
-            <label style={{ fontSize: 13, color: 'var(--muted)' }}>
-              在线模式后端 API 地址（手机 APK 填写电脑局域网 IP 或 Firebase/云端地址）
+            <label style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              在线模式后端地址（仅连电脑时填写，平时留空即可）
             </label>
             <input
               className="input"
-              placeholder="留空默认同源访问"
+              placeholder="例如 http://192.168.1.2:8000"
               value={serverInput}
               onChange={(e) => setServerInput(e.target.value)}
             />
@@ -988,7 +1038,7 @@ export default function App() {
                   void refreshAll();
                 }}
               >
-                保存并重连
+                保存地址
               </button>
               <button
                 className="btn btn-orange"
@@ -1001,8 +1051,18 @@ export default function App() {
               </button>
             </div>
             <div className="btn-row">
-              <button className="btn btn-soft" style={{ flex: 1 }} onClick={() => void seedDemoTimeline()}>
-                <Sparkles size={15} /> 生成示例生活流
+              <button
+                className="btn btn-soft"
+                style={{ flex: 1 }}
+                onClick={() =>
+                  void store.runAiCommand('安排今天日常').then((r) => {
+                    showToast(r.message);
+                    setTab('timeline');
+                    void refreshAll();
+                  })
+                }
+              >
+                <Sparkles size={15} /> 生成跑单+代销日程
               </button>
               <button
                 className="btn btn-soft"
@@ -1014,38 +1074,14 @@ export default function App() {
                   a.click();
                 }}
               >
-                导出本地备份
-              </button>
-            </div>
-            <div className="btn-row">
-              <button
-                className="btn btn-green"
-                style={{ flex: 1 }}
-                onClick={() =>
-                  void store
-                    .autoIngestTransaction({
-                      source: 'samsung',
-                      raw_text: '三星钱包：向永辉生鲜超市付款 56.80 元',
-                      auto_complete_task: false,
-                    })
-                    .then((res) => {
-                      showToast(
-                        res.matched_alarm
-                          ? `自动记账 ¥${res.transaction.amount}，已归入「${res.matched_alarm.title}」`
-                          : `自动记账 ¥${res.transaction.amount}（${res.transaction.account}）`,
-                      );
-                      void refreshAll();
-                    })
-                }
-              >
-                模拟三星/微信支付通知自动记账
+                导出备份
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 底部导航 */}
+      {/* 底部磨砂导航 */}
       <nav className="bottom-nav">
         <button className={`nav-item ${tab === 'timeline' ? 'active' : ''}`} onClick={() => setTab('timeline')}>
           <CalendarClock size={20} />
@@ -1071,11 +1107,7 @@ export default function App() {
           <BellRing size={56} color="#dc2626" />
           <h2 style={{ margin: '16px 0 8px', fontSize: 24 }}>{ringingAlarm.title}</h2>
           <p style={{ color: 'var(--muted)', margin: '0 0 24px', fontSize: 14 }}>
-            {ringingAlarm.task_type === 'grocery'
-              ? '完成后可直接记录买了什么菜 & 花了多少钱'
-              : ringingAlarm.task_type === 'meal'
-                ? '到点吃饭啦，已为你备好科学营养搭配菜单'
-                : '时间已到，请确认是否已完成'}
+            {ringingAlarm.description || '时间已到，请确认是否已完成'}
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', maxWidth: 310 }}>
             <button
@@ -1083,12 +1115,7 @@ export default function App() {
               style={{ padding: 14, fontSize: 16 }}
               onClick={() => openSmartComplete(ringingAlarm)}
             >
-              <CheckCircle2 size={18} />
-              {ringingAlarm.task_type === 'grocery'
-                ? '买完了，去记账入库'
-                : ringingAlarm.task_type === 'meal'
-                  ? '去选今天吃什么'
-                  : '我已完成'}
+              <CheckCircle2 size={18} /> 我已完成
             </button>
             <button
               className="btn btn-orange"
@@ -1115,11 +1142,12 @@ export default function App() {
         </div>
       )}
 
-      {/* 身体档案设置抽屉 */}
+      {/* 身体档案抽屉 */}
       {showProfileModal && (
         <div className="modal-backdrop" onClick={() => setShowProfileModal(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>个人身体档案（动态计算营养目标）</h3>
+            <div className="sheet-handle" />
+            <h3 style={{ marginTop: 0 }}>个人身体档案</h3>
             <div className="row-between">
               <div style={{ flex: 1 }}>
                 <label style={{ fontSize: 12, color: 'var(--muted)' }}>身高 (cm)</label>
@@ -1172,6 +1200,7 @@ export default function App() {
       {groceryModalAlarm && (
         <div className="modal-backdrop" onClick={() => setGroceryModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
             <h3 style={{ marginTop: 0 }}>买菜完成 · 同步记账 & 入库</h3>
             <div className="chip-group">
               {COMMON_GROCERIES.map((g) => {
@@ -1218,6 +1247,7 @@ export default function App() {
       {mealModalAlarm && nutrition && (
         <div className="modal-backdrop" onClick={() => setMealModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
             <h3 style={{ marginTop: 0 }}>{nutrition.recommendations.meal_slot}科学营养推荐</h3>
             <div
               style={{
@@ -1255,7 +1285,7 @@ export default function App() {
                 点外卖优选
               </button>
             </div>
-            <div className="timeline-list">
+            <div className="timeline-wrapper">
               {(mealModeTab === 'home'
                 ? nutrition.recommendations.home_options
                 : nutrition.recommendations.takeout_options
@@ -1300,17 +1330,18 @@ export default function App() {
         </div>
       )}
 
-      {/* 新建日程抽屉 */}
+      {/* 新建日程抽屉（无网页 select，全原生胶囊点选） */}
       {showAddAlarm && (
         <div className="modal-backdrop" onClick={() => setShowAddAlarm(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
             <h3 style={{ marginTop: 0 }}>新建生活安排</h3>
             <div className="chip-group">
               {(
                 [
                   ['grocery', '去买菜'],
                   ['meal', '提醒吃饭'],
-                  ['bill', '账单缴费'],
+                  ['bill', '跑单/代销记账'],
                   ['general', '日常事项'],
                 ] as Array<[TaskType, string]>
               ).map(([k, label]) => (
@@ -1325,30 +1356,50 @@ export default function App() {
             </div>
             <input
               className="input"
-              placeholder="安排内容"
+              placeholder="安排内容（例如：晚高峰收工 / 寄出特产单）"
               value={alarmTitle}
               onChange={(e) => setAlarmTitle(e.target.value)}
             />
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>快捷时间</div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              {[
+                ['15分钟后', offsetLocalIso(15)],
+                ['1小时后', offsetLocalIso(60)],
+                ['今晚20:30', targetHourIso(20, 30)],
+                ['明早09:30', targetHourIso(9, 30)],
+              ].map(([label, val]) => (
+                <button
+                  key={label}
+                  className={`chip ${alarmTime === val ? 'selected' : ''}`}
+                  onClick={() => setAlarmTime(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <input
               className="input"
               type="datetime-local"
               value={alarmTime}
               onChange={(e) => setAlarmTime(e.target.value)}
             />
-            <div className="row-between">
-              <select
-                className="select"
-                value={alarmSnooze}
-                onChange={(e) => setAlarmSnooze(Number(e.target.value))}
-              >
-                <option value={5}>推迟 5 分钟</option>
-                <option value={10}>推迟 10 分钟</option>
-                <option value={30}>推迟 30 分钟</option>
-              </select>
+            <div className="row-between" style={{ marginTop: 10 }}>
+              <div className="chip-group" style={{ marginTop: 0 }}>
+                {[5, 10, 30].map((m) => (
+                  <button
+                    key={m}
+                    className={`chip ${alarmSnooze === m ? 'selected' : ''}`}
+                    onClick={() => setAlarmSnooze(m)}
+                  >
+                    推迟{m}m
+                  </button>
+                ))}
+              </div>
               <input
                 className="input"
+                style={{ width: 130, marginTop: 0 }}
                 type="number"
-                placeholder="预设金额（可选）"
+                placeholder="预设金额"
                 value={alarmAmount}
                 onChange={(e) => setAlarmAmount(e.target.value)}
               />
@@ -1374,6 +1425,7 @@ export default function App() {
                       setAlarmTitle('');
                       setAlarmAmount('');
                       setShowAddAlarm(false);
+                      showToast('已添加到生活时间轴');
                       void refreshAll();
                     });
                 }}
@@ -1390,6 +1442,7 @@ export default function App() {
       {showAddTx && (
         <div className="modal-backdrop" onClick={() => setShowAddTx(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
             <div className="row-between">
               <h3 style={{ margin: 0 }}>记一笔</h3>
               <div className="chip-group" style={{ marginTop: 0 }}>
@@ -1406,7 +1459,7 @@ export default function App() {
                   className={`chip ${txType === 'income' ? 'selected' : ''}`}
                   onClick={() => {
                     setTxType('income');
-                    setTxCategory('工资');
+                    setTxCategory('跑单收入');
                   }}
                 >
                   收入
@@ -1459,6 +1512,7 @@ export default function App() {
                       setTxAmount('');
                       setTxNote('');
                       setShowAddTx(false);
+                      showToast('已记入账本');
                       void refreshAll();
                     });
                 }}
