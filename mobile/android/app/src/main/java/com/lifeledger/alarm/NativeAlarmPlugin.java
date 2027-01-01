@@ -39,6 +39,37 @@ public class NativeAlarmPlugin extends Plugin {
     private android.media.MediaPlayer previewPlayer;
 
     @PluginMethod
+    public void consumePendingAlarmAction(PluginCall call) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int alarmId = sp.getInt("pending_action_alarm_id", 0);
+            String action = sp.getString("pending_action_type", "");
+            int minutes = sp.getInt("pending_action_minutes", 10);
+
+            if (alarmId > 0 && action != null && !action.isEmpty()) {
+                sp.edit()
+                        .remove("pending_action_alarm_id")
+                        .remove("pending_action_type")
+                        .remove("pending_action_minutes")
+                        .remove("pending_action_ts")
+                        .apply();
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("alarmId", alarmId);
+            ret.put("action", action != null ? action : "");
+            ret.put("minutes", minutes);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("alarmId", 0);
+            ret.put("action", "");
+            ret.put("minutes", 10);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
     public void listSystemRingtones(PluginCall call) {
         try {
             Context ctx = getContext();

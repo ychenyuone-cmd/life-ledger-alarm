@@ -29,6 +29,12 @@ export type RingtoneItem = {
   uri: string;
 };
 
+export type PendingAlarmAction = {
+  alarmId: number;
+  action: 'accept' | 'snooze' | 'decline' | '';
+  minutes: number;
+};
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
@@ -42,6 +48,7 @@ interface NativeAlarmPluginInterface {
   stopPreviewRingtone?(): Promise<void>;
   setAlarmVibrate?(opts: { enabled: boolean }): Promise<{ vibrate: boolean }>;
   getScheduledAlarmsInfo?(): Promise<ScheduledAlarmGuardInfo>;
+  consumePendingAlarmAction?(): Promise<PendingAlarmAction>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -148,6 +155,22 @@ export async function setupNativeNotifications(
       void onAction(event.actionId, alarmId);
     }
   });
+}
+
+/** 消费原生闹铃全屏页回传的用户交互状态（接受 / 延迟 / 不接受）。 */
+export async function consumePendingAlarmAction(): Promise<PendingAlarmAction | null> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.consumePendingAlarmAction) {
+    return null;
+  }
+  try {
+    const res = await NativeAlarm.consumePendingAlarmAction();
+    if (res && res.alarmId > 0 && res.action) {
+      return res;
+    }
+  } catch {
+    // 兼容旧壳
+  }
+  return null;
 }
 
 /** 获取已写入系统的原生闹钟数量与下一响铃信息（用于展示退出 App 守护状态）。 */

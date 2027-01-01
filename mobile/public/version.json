@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.1",
-  "apkVersion": "1.9.1",
+  "webVersion": "v0.9.2",
+  "apkVersion": "1.9.2",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v0.9.1：优化编辑调整页面，新增打开 App 主动提醒补填已结束任务结果与一句话智能识别多笔收支记账"
+  "notes": "升级 1.9.2/v0.9.2：打通锁屏原生闹铃界面「接受/延迟/不接受」与 App 内日程顺延、完成起床、子任务转新任务完整闭环"
 }

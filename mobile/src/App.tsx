@@ -39,6 +39,7 @@ import {
   type DailyBrief,
 } from './storage';
 import {
+  consumePendingAlarmAction,
   getAlarmPermissionStatus,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
@@ -66,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.1';
+const APP_VERSION = 'v0.9.2';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -210,6 +211,49 @@ export default function App() {
     setRingtoneUri(rt.uri || '');
     setRingtoneVibrate(rt.vibrate);
     setGuardInfo(guard);
+
+    const pendingAction = await consumePendingAlarmAction();
+    if (pendingAction) {
+      stopRingtone();
+      setRingingAlarm(null);
+      const list = await store.listAlarms();
+      const target = list.find((a) => a.id === pendingAction.alarmId);
+      if (target) {
+        if (pendingAction.action === 'accept') {
+          if (target.title.includes('起床')) {
+            await store.completeAlarm(target.id, { note: '已按时起床' });
+            showToast('☀️ 已起床，元气满满开启今天！');
+          } else {
+            setDismissedIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+            showToast(`✓ 已接受「${target.title}」，开始执行中`);
+          }
+          await refreshAll();
+        } else if (pendingAction.action === 'snooze') {
+          const res = await store.snoozeAlarm(target.id, pendingAction.minutes || 10);
+          showToast(
+            res.shiftedCount > 0
+              ? `已延迟 ${pendingAction.minutes || 10} 分钟，并自动顺延了冲突的下一项`
+              : `已延迟 ${pendingAction.minutes || 10} 分钟`,
+          );
+          await refreshAll();
+        } else if (pendingAction.action === 'decline') {
+          const slotStart = (target.remind_at || '').slice(0, 16);
+          const slotEnd = (target.end_at || '').slice(0, 16);
+          const firstPendingSub = (target.subtasks || []).find((st) => !st.done);
+          await store.skipAlarm(target.id);
+          if (slotStart) setAlarmTime(slotStart);
+          if (slotEnd) setAlarmEndTime(slotEnd);
+          setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
+          setShowAddAlarm(true);
+          showToast(
+            firstPendingSub
+              ? `不接受原任务，已将子任务「${firstPendingSub.title}」转为新任务`
+              : '已拒绝原任务，请填写该时段新任务',
+          );
+          await refreshAll();
+        }
+      }
+    }
   }, []);
 
   useEffect(() => {

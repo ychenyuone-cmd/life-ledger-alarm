@@ -6,6 +6,7 @@ import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -25,12 +26,12 @@ import java.util.Locale;
 
 /**
  * 三星 One UI 风格原生全屏闹钟响铃页：
- * - 锁屏自动亮屏唤醒，实时大号时钟 + 日期 + 日程标题；
- * - 底部大圆角「关闭闹铃」与「稍后提醒 10 分钟」；
- * - 声音与震动由 AlarmSoundService 在 USAGE_ALARM 通道持续驱动。
+ * - 支持「接受并开始」「稍后提醒(10分钟)」「不接受，换新任务」三种状态交互；
+ * - 将用户的交互结果写入 SharedPreferences，App 回到前台后自动执行对应的日程顺延、完成起床或子任务转新任务逻辑。
  */
 public class AlarmRingingActivity extends Activity {
 
+    private static final String PREFS_NAME = "LifeLedgerAlarmPrefs";
     private int alarmId;
     private String alarmTitle;
     private PowerManager.WakeLock wakeLock;
@@ -81,49 +82,65 @@ public class AlarmRingingActivity extends Activity {
         return gd;
     }
 
+    private void savePendingAction(String action, int minutes) {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            sp.edit()
+                    .putInt("pending_action_alarm_id", alarmId)
+                    .putString("pending_action_type", action)
+                    .putInt("pending_action_minutes", minutes)
+                    .putLong("pending_action_ts", System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void openMainApp() {
+        Intent main = new Intent(this, MainActivity.class);
+        main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(main);
+    }
+
     private void buildSamsungStyleUi() {
         float d = getResources().getDisplayMetrics().density;
+        boolean isWakeUp = alarmTitle.contains("起床");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(Color.parseColor("#0B1120"));
-        root.setPadding((int) (28 * d), (int) (72 * d), (int) (28 * d), (int) (48 * d));
+        root.setPadding((int) (26 * d), (int) (64 * d), (int) (26 * d), (int) (40 * d));
 
-        // 顶部标签
         TextView brand = new TextView(this);
-        brand.setText("⏰ 小满生活 · 日程闹铃");
-        brand.setTextColor(Color.parseColor("#60A5FA"));
+        brand.setText(isWakeUp ? "☀️ 小满生活 · 起床闹铃" : "⏰ 小满生活 · 日程开始提醒");
+        brand.setTextColor(Color.parseColor(isWakeUp ? "#FDBA74" : "#60A5FA"));
         brand.setTextSize(14f);
         brand.setGravity(Gravity.CENTER);
         root.addView(brand);
 
-        // 三星风格超大实时数字时钟
         TextClock clock = new TextClock(this);
         clock.setFormat24Hour("HH:mm");
         clock.setFormat12Hour("HH:mm");
         clock.setTextColor(Color.WHITE);
-        clock.setTextSize(72f);
+        clock.setTextSize(68f);
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         clock.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        clockLp.topMargin = (int) (18 * d);
+        clockLp.topMargin = (int) (14 * d);
         clock.setLayoutParams(clockLp);
         root.addView(clock);
 
-        // 日期星期
         TextView dateView = new TextView(this);
         SimpleDateFormat sdf = new SimpleDateFormat("M月d日 EEEE", Locale.CHINA);
         dateView.setText(sdf.format(new Date()));
         dateView.setTextColor(Color.parseColor("#94A3B8"));
-        dateView.setTextSize(16f);
+        dateView.setTextSize(15f);
         dateView.setGravity(Gravity.CENTER);
         root.addView(dateView);
 
-        // 中部弹簧留白 + 日程卡片
         View topSpacer = new View(this);
         topSpacer.setLayoutParams(new LinearLayout.LayoutParams(1, 0, 1f));
         root.addView(topSpacer);
@@ -132,15 +149,14 @@ public class AlarmRingingActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
         card.setBackground(roundedBg("#1E293B", 24));
-        card.setPadding((int) (24 * d), (int) (28 * d), (int) (24 * d), (int) (28 * d));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+        card.setPadding((int) (22 * d), (int) (24 * d), (int) (22 * d), (int) (24 * d));
+        card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        card.setLayoutParams(cardLp);
+        ));
 
         TextView titleLabel = new TextView(this);
-        titleLabel.setText("当前日程到点");
+        titleLabel.setText(isWakeUp ? "准备起床了吗？" : "是否接受并开始当前任务？");
         titleLabel.setTextColor(Color.parseColor("#93C5FD"));
         titleLabel.setTextSize(13f);
         card.addView(titleLabel);
@@ -148,7 +164,7 @@ public class AlarmRingingActivity extends Activity {
         TextView titleView = new TextView(this);
         titleView.setText(alarmTitle);
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(24f);
+        titleView.setTextSize(23f);
         titleView.setTypeface(null, Typeface.BOLD);
         titleView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
@@ -165,65 +181,72 @@ public class AlarmRingingActivity extends Activity {
         bottomSpacer.setLayoutParams(new LinearLayout.LayoutParams(1, 0, 1f));
         root.addView(bottomSpacer);
 
-        // 底部三星风格操作按钮
-        Button stopBtn = new Button(this);
-        stopBtn.setText("关闭闹铃");
-        stopBtn.setTextColor(Color.WHITE);
-        stopBtn.setBackground(roundedBg("#2563EB", 32));
-        stopBtn.setTextSize(18f);
-        stopBtn.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
+        // 1. 接受并开始
+        Button acceptBtn = new Button(this);
+        acceptBtn.setText(isWakeUp ? "☀️ 已起床，开启今日" : "✓ 接受，开始执行");
+        acceptBtn.setTextColor(Color.WHITE);
+        acceptBtn.setBackground(roundedBg("#059669", 28));
+        acceptBtn.setTextSize(17f);
+        acceptBtn.setTypeface(null, Typeface.BOLD);
+        acceptBtn.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (60 * d)
-        );
-        stopBtn.setLayoutParams(stopLp);
-        stopBtn.setOnClickListener(v -> {
+                (int) (56 * d)
+        ));
+        acceptBtn.setOnClickListener(v -> {
             stopAlarm();
-            Intent main = new Intent(this, MainActivity.class);
-            main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            startActivity(main);
+            savePendingAction("accept", 0);
+            openMainApp();
             finish();
         });
-        root.addView(stopBtn);
+        root.addView(acceptBtn);
 
+        // 2. 延迟 10 分钟（起床赖床顺延 / 普通延迟）
         Button snoozeBtn = new Button(this);
-        snoozeBtn.setText("稍后提醒 (10 分钟)");
-        snoozeBtn.setTextColor(Color.parseColor("#E2E8F0"));
-        snoozeBtn.setBackground(roundedBg("#334155", 32));
-        snoozeBtn.setTextSize(16f);
+        snoozeBtn.setText(isWakeUp ? "😴 再睡 10 分钟（延迟起床）" : "⏳ 延迟 10 分钟（自动顺延）");
+        snoozeBtn.setTextColor(Color.WHITE);
+        snoozeBtn.setBackground(roundedBg("#EA580C", 28));
+        snoozeBtn.setTextSize(15.5f);
         LinearLayout.LayoutParams snoozeLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (54 * d)
+                (int) (50 * d)
         );
-        snoozeLp.topMargin = (int) (16 * d);
+        snoozeLp.topMargin = (int) (12 * d);
         snoozeBtn.setLayoutParams(snoozeLp);
         snoozeBtn.setOnClickListener(v -> {
             stopAlarm();
             scheduleSnooze10Min();
+            savePendingAction("snooze", 10);
             finish();
         });
         root.addView(snoozeBtn);
+
+        // 3. 不接受，换新任务
+        Button declineBtn = new Button(this);
+        declineBtn.setText("✕ 不接受（子任务转新任务 / 改排）");
+        declineBtn.setTextColor(Color.parseColor("#CBD5E1"));
+        declineBtn.setBackground(roundedBg("#334155", 28));
+        declineBtn.setTextSize(14.5f);
+        LinearLayout.LayoutParams decLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (48 * d)
+        );
+        decLp.topMargin = (int) (12 * d);
+        declineBtn.setLayoutParams(decLp);
+        declineBtn.setOnClickListener(v -> {
+            stopAlarm();
+            savePendingAction("decline", 0);
+            openMainApp();
+            finish();
+        });
+        root.addView(declineBtn);
 
         setContentView(root);
     }
 
     private void scheduleSnooze10Min() {
         try {
-            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
-            Intent intent = new Intent(this, AlarmReceiver.class);
-            intent.putExtra("alarm_id", alarmId);
-            intent.putExtra("alarm_title", alarmTitle);
-            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
-                    : PendingIntent.FLAG_UPDATE_CURRENT;
-            PendingIntent pi = PendingIntent.getBroadcast(this, alarmId, intent, flags);
             long nextMs = System.currentTimeMillis() + 10 * 60 * 1000L;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                am.setAlarmClock(new AlarmManager.AlarmClockInfo(nextMs, pi), pi);
-            } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, nextMs, pi);
-            }
+            AlarmStore.scheduleAndSave(this, alarmId, alarmTitle, nextMs);
         } catch (Throwable ignored) {
         }
     }
