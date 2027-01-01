@@ -188,6 +188,44 @@ body {
   margin-bottom: 14px;
 }
 
+.dashboard-hero {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 55%, #1e3a8a 100%);
+  color: #ffffff;
+  border-radius: 24px;
+  padding: 16px 18px;
+  box-shadow: 0 14px 32px rgba(37, 99, 235, 0.24);
+  margin-bottom: 14px;
+  position: relative;
+  overflow: hidden;
+}
+
+[data-theme='dark'] .dashboard-hero {
+  background: linear-gradient(135deg, #1e3a8a 0%, #172554 60%, #0f172a 100%);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35);
+}
+
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.hero-metric-pill {
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 10px 10px;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.hero-metric-pill:active {
+  transform: scale(0.96);
+  background: rgba(255, 255, 255, 0.22);
+}
+
 .section-header {
   display: flex;
   justify-content: space-between;

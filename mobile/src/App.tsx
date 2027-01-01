@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.1';
+const APP_VERSION = 'v0.8.2';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -108,6 +108,13 @@ export default function App() {
   const [permStatus, setPermStatus] = useState<AlarmPermissionStatus | null>(null);
   const [ringtoneName, setRingtoneName] = useState('系统默认闹钟铃声');
   const [ringtoneVibrate, setRingtoneVibrate] = useState(true);
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
+  const [remoteVer, setRemoteVer] = useState<{
+    webVersion: string;
+    apkVersion: string;
+    apkUrl: string;
+    notes: string;
+  } | null>(null);
 
   const [quickText, setQuickText] = useState('');
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null);
@@ -225,6 +232,39 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(t);
   }, [timerSeconds, timerLabel]);
+
+  const checkForAppUpdates = async () => {
+    setUpdateState('checking');
+    try {
+      const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('无法获取版本信息');
+      const data = (await res.json()) as {
+        webVersion: string;
+        apkVersion: string;
+        apkUrl: string;
+        notes: string;
+      };
+      setRemoteVer(data);
+      if (data.webVersion && data.webVersion !== APP_VERSION) {
+        setUpdateState('available');
+        showToast(`发现新版本 ${data.webVersion}`);
+      } else {
+        setUpdateState('latest');
+        showToast(`当前已是最新版本 (${APP_VERSION})`);
+      }
+    } catch {
+      setUpdateState('error');
+      showToast('检查更新失败，请检查网络连接');
+    }
+  };
+
+  const applyHotUpdate = () => {
+    showToast('正在获取最新版本并应用…');
+    const sep = window.location.href.includes('?') ? '&' : '?';
+    window.setTimeout(() => {
+      window.location.replace(`${window.location.pathname}${sep}v=${Date.now()}`);
+    }, 350);
+  };
 
   const startCookTimer = (label: string, minutes: number) => {
     setTimerLabel(label);
@@ -599,32 +639,80 @@ export default function App() {
         </div>
       </div>
 
-      {/* 三联 Bento 概览 */}
-      <div className="bento-grid">
-        <div className="bento-card" onClick={() => setTab('timeline')}>
-          <div className="bento-label">今日日程</div>
-          <div className="bento-val" style={{ color: 'var(--primary)' }}>
-            {doneCount}/{alarms.length}
+      {/* 现代主视觉概览卡片 */}
+      <div className="dashboard-hero">
+        <div className="row-between" style={{ alignItems: 'flex-start' }}>
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.82, fontWeight: 500 }}>今日日程进度</div>
+            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, letterSpacing: '-0.3px' }}>
+              {alarms.length > 0 ? `已完成 ${doneCount} / ${alarms.length} 项` : '今日暂无日程'}
+            </div>
           </div>
-          <div className="bento-hint">已完成/总安排</div>
-        </div>
-        <div className="bento-card" onClick={() => setTab('nutrition')}>
-          <div className="bento-label">今日热量</div>
-          <div className="bento-val" style={{ color: 'var(--orange)' }}>
-            {nutrition?.totals.calories ?? 0}
-          </div>
-          <div className="bento-hint">目标 {nutrition?.targets.calories ?? 2000} kcal</div>
-        </div>
-        <div className="bento-card" onClick={() => setTab('ledger')}>
-          <div className="bento-label">本月净结余</div>
-          <div
-            className="bento-val"
-            style={{ color: (summary?.balance ?? 0) >= 0 ? 'var(--green)' : 'var(--red)' }}
+          <span
+            style={{
+              fontSize: 11.5,
+              fontWeight: 700,
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.18)',
+            }}
           >
-            ¥{summary ? Math.round(summary.balance) : 0}
+            {alarms.length > 0 ? `${Math.round((doneCount / alarms.length) * 100)}%` : '待规划'}
+          </span>
+        </div>
+
+        <div
+          style={{
+            height: 6,
+            borderRadius: 999,
+            background: 'rgba(255,255,255,0.2)',
+            marginTop: 10,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${alarms.length > 0 ? Math.round((doneCount / alarms.length) * 100) : 0}%`,
+              height: '100%',
+              borderRadius: 999,
+              background: '#ffffff',
+              transition: 'width 0.3s ease',
+            }}
+          />
+        </div>
+
+        {(() => {
+          const nextPending = alarms.find((a) => a.status === 'pending' || a.status === 'snoozed');
+          return (
+            <div style={{ fontSize: 12, opacity: 0.9, marginTop: 10 }}>
+              {nextPending
+                ? `⏭ 下一项：${(nextPending.remind_at || '').slice(11, 16)} · ${nextPending.title}`
+                : alarms.length > 0
+                  ? '🎉 今日全部日程已处理完成！'
+                  : '💡 点右上方「+ 新建」或在下方输入安排全天日常'}
+            </div>
+          );
+        })()}
+
+        <div className="hero-metrics">
+          <div className="hero-metric-pill" onClick={() => setTab('timeline')}>
+            <div style={{ fontSize: 10.5, opacity: 0.8 }}>待办日程</div>
+            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+              {alarms.filter((a) => a.status === 'pending' || a.status === 'snoozed').length} 项
+            </div>
           </div>
-          <div className="bento-hint">
-            收 ¥{Math.round(summary?.total_income ?? 0)} · 支 ¥{Math.round(summary?.total_expense ?? 0)}
+          <div className="hero-metric-pill" onClick={() => setTab('nutrition')}>
+            <div style={{ fontSize: 10.5, opacity: 0.8 }}>今日热量</div>
+            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+              {nutrition?.totals.calories ?? 0}
+              <span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}> kcal</span>
+            </div>
+          </div>
+          <div className="hero-metric-pill" onClick={() => setTab('ledger')}>
+            <div style={{ fontSize: 10.5, opacity: 0.8 }}>本月结余</div>
+            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+              ¥{summary ? Math.round(summary.balance) : 0}
+            </div>
           </div>
         </div>
       </div>
@@ -1731,23 +1819,60 @@ export default function App() {
           </div>
 
           <div className="timeline-card" style={{ marginBottom: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 10 }}>版本更新与安装</div>
-            <div className="btn-row" style={{ marginTop: 0 }}>
-              <button
-                className="btn btn-primary"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  showToast('正在同步云端最新界面…');
-                  window.setTimeout(() => window.location.reload(), 400);
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>软件更新</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                  当前版本 {APP_VERSION}
+                  {updateState === 'latest' && ' · 已是最新版本'}
+                  {updateState === 'available' && remoteVer ? ` · 发现新版 ${remoteVer.webVersion}` : ''}
+                </div>
+              </div>
+              {updateState === 'available' ? (
+                <button className="btn btn-green" style={{ padding: '7px 14px', fontSize: 12.5 }} onClick={applyHotUpdate}>
+                  立即更新
+                </button>
+              ) : (
+                <button
+                  className="btn btn-primary"
+                  style={{ padding: '7px 14px', fontSize: 12.5 }}
+                  disabled={updateState === 'checking'}
+                  onClick={() => void checkForAppUpdates()}
+                >
+                  {updateState === 'checking' ? '检查中…' : '检查更新'}
+                </button>
+              )}
+            </div>
+
+            {updateState === 'available' && remoteVer?.notes ? (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text)',
+                  background: 'var(--primary-soft)',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  marginBottom: 10,
+                  lineHeight: 1.45,
                 }}
               >
-                刷新最新版 ({APP_VERSION})
-              </button>
+                新版本内容：{remoteVer.notes}
+              </div>
+            ) : null}
+
+            <div className="row-between" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>安卓原生安装包</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  更新系统级全屏闹钟与权限引擎时下载安装
+                </div>
+              </div>
               <button
                 className="btn btn-soft"
-                onClick={() => window.open(APK_DIRECT_URL, '_blank')}
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => window.open(remoteVer?.apkUrl || APK_DIRECT_URL, '_blank')}
               >
-                下载底座 APK
+                获取最新 APK
               </button>
             </div>
           </div>
