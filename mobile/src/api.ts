@@ -37,7 +37,7 @@ export interface AlarmItem {
   description: string;
   task_type: TaskType;
   remind_at: string;
-  status: 'pending' | 'snoozed' | 'done';
+  status: 'pending' | 'snoozed' | 'done' | 'skipped';
   snooze_minutes: number;
   repeat_rule: 'none' | 'daily' | 'weekly' | 'monthly';
   remind_count: number;

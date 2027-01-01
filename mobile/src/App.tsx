@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.4.3';
+const APP_VERSION = 'v0.4.4';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -191,7 +191,7 @@ export default function App() {
       const nowMs = Date.now();
       const due = alarms.find(
         (a) =>
-          a.status !== 'done' &&
+          (a.status === 'pending' || a.status === 'snoozed') &&
           !dismissedIds.includes(a.id) &&
           new Date(a.remind_at).getTime() <= nowMs,
       );
@@ -469,7 +469,7 @@ export default function App() {
             <span className="section-title">
               <CalendarClock size={18} color="var(--primary)" /> 今日生活时间轴
             </span>
-            {alarms.length === 0 && (
+            {alarms.length === 0 ? (
               <button
                 className="btn btn-soft"
                 style={{ fontSize: 12, padding: '7px 11px' }}
@@ -482,6 +482,19 @@ export default function App() {
               >
                 <Sparkles size={14} color="var(--primary)" /> 一键排全天
               </button>
+            ) : (
+              <button
+                className="btn btn-soft"
+                style={{ fontSize: 11.5, padding: '6px 10px', color: 'var(--muted)' }}
+                onClick={() =>
+                  void store.clearAlarms().then(() => {
+                    showToast('已清空当前日程，可重新安排');
+                    void refreshAll();
+                  })
+                }
+              >
+                清空重排
+              </button>
             )}
           </div>
 
@@ -493,8 +506,9 @@ export default function App() {
           ) : (
             <div className="timeline-wrapper">
               {alarms.map((alarm, idx) => {
+                const isFinished = alarm.status === 'done' || alarm.status === 'skipped';
                 const isOverdue =
-                  alarm.status !== 'done' && new Date(alarm.remind_at).getTime() <= Date.now();
+                  !isFinished && new Date(alarm.remind_at).getTime() <= Date.now();
                 const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
                 const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
                 const datePart = alarm.remind_at.slice(0, 10);
@@ -510,7 +524,7 @@ export default function App() {
                       <span className="tl-time">{timeStr}</span>
                       <span
                         className={`tl-dot ${
-                          alarm.status === 'done' ? 'done' : isOverdue ? 'overdue' : ''
+                          isFinished ? 'done' : isOverdue ? 'overdue' : ''
                         }`}
                       />
                       {!isLast && <span className="tl-line" />}
@@ -518,7 +532,7 @@ export default function App() {
                     <div className="tl-content">
                       <div
                         className={`timeline-card ${isOverdue ? 'overdue' : ''} ${
-                          alarm.status === 'done' ? 'done' : ''
+                          isFinished ? 'done' : ''
                         }`}
                       >
                         <div className="row-between">
@@ -536,22 +550,33 @@ export default function App() {
                           >
                             {alarm.status === 'done'
                               ? '已完成'
-                              : isOverdue
-                                ? '已到点'
-                                : alarm.status === 'snoozed'
-                                  ? `推迟${alarm.remind_count}次`
-                                  : '待执行'}
+                              : alarm.status === 'skipped'
+                                ? '不干了'
+                                : isOverdue
+                                  ? '已到点'
+                                  : alarm.status === 'snoozed'
+                                    ? `推迟${alarm.remind_count}次`
+                                    : '待执行'}
                           </span>
                         </div>
 
-                        <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{alarm.title}</div>
+                        <div
+                          style={{
+                            fontSize: 15.5,
+                            fontWeight: 700,
+                            marginTop: 8,
+                            textDecoration: alarm.status === 'skipped' ? 'line-through' : 'none',
+                          }}
+                        >
+                          {alarm.title}
+                        </div>
                         {alarm.description ? (
                           <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
                             {alarm.description}
                           </div>
                         ) : null}
 
-                        {alarm.status !== 'done' && (
+                        {!isFinished && (
                           <div className="btn-row">
                             <button
                               className={`btn ${
@@ -566,14 +591,14 @@ export default function App() {
                             >
                               <CheckCircle2 size={15} />
                               {alarm.task_type === 'grocery'
-                                ? '完成并记菜账'
+                                ? '买完了'
                                 : alarm.task_type === 'meal'
-                                  ? '看菜单并打卡'
+                                  ? '去吃饭'
                                   : '完成'}
                             </button>
                             <button
                               className="btn btn-soft"
-                              style={{ padding: '9px 11px' }}
+                              style={{ padding: '9px 10px' }}
                               onClick={() =>
                                 void store.snoozeAlarm(alarm.id).then(() => {
                                   showToast(`已推迟 ${alarm.snooze_minutes} 分钟`);
@@ -584,8 +609,20 @@ export default function App() {
                               推迟
                             </button>
                             <button
+                              className="btn btn-soft"
+                              style={{ padding: '9px 10px', color: 'var(--muted)' }}
+                              onClick={() =>
+                                void store.skipAlarm(alarm.id).then(() => {
+                                  showToast('已标记「不干了」，不再提醒');
+                                  void refreshAll();
+                                })
+                              }
+                            >
+                              不干了
+                            </button>
+                            <button
                               className="btn btn-danger-soft"
-                              style={{ padding: '9px 10px' }}
+                              style={{ padding: '9px 9px' }}
                               onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
                             >
                               <Trash2 size={14} />
@@ -1134,7 +1171,22 @@ export default function App() {
                 void store.snoozeAlarm(ringingAlarm.id, 10).then(refreshAll);
               }}
             >
-              没完成 · 推迟 10 分钟再响
+              推迟 10 分钟再响
+            </button>
+            <button
+              className="btn btn-soft"
+              style={{ padding: 13, fontSize: 15 }}
+              onClick={() => {
+                stopRingtone();
+                const id = ringingAlarm.id;
+                setRingingAlarm(null);
+                void store.skipAlarm(id).then(() => {
+                  showToast('已标记「不干了」');
+                  void refreshAll();
+                });
+              }}
+            >
+              今天不干了（跳过）
             </button>
             <button
               className="btn btn-soft"

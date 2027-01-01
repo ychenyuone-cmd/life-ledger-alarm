@@ -290,8 +290,9 @@ export const store = {
   async listAlarms(): Promise<AlarmItem[]> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.listAlarms();
     const db = loadLocal();
+    const rank = (s: AlarmItem['status']) => (s === 'done' || s === 'skipped' ? 1 : 0);
     return [...db.alarms].sort((a, b) => {
-      const doneDiff = (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0);
+      const doneDiff = rank(a.status) - rank(b.status);
       if (doneDiff !== 0) return doneDiff;
       return a.remind_at.localeCompare(b.remind_at);
     });
@@ -407,6 +408,26 @@ export const store = {
     }
     const db = loadLocal();
     db.alarms = db.alarms.filter((a) => a.id !== id);
+    saveLocal(db);
+  },
+
+  async skipAlarm(id: number): Promise<void> {
+    if (getRunMode() === 'online' && isCustomBackend()) {
+      await api.deleteAlarm(id);
+      return;
+    }
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === id);
+    if (!alarm) return;
+    alarm.status = 'skipped';
+    alarm.completed_at = nowIso();
+    saveLocal(db);
+  },
+
+  async clearAlarms(): Promise<void> {
+    if (getRunMode() === 'online' && isCustomBackend()) return;
+    const db = loadLocal();
+    db.alarms = [];
     saveLocal(db);
   },
 
