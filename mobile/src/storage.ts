@@ -1,5 +1,7 @@
+import { Capacitor } from '@capacitor/core';
 import {
   api,
+  getApiBase,
   type AlarmItem,
   type LedgerSummary,
   type MealOption,
@@ -139,7 +141,13 @@ function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['target
 }
 
 export function getRunMode(): AppRunMode {
-  return localStorage.getItem(MODE_KEY) === 'local' ? 'local' : 'online';
+  const saved = localStorage.getItem(MODE_KEY);
+  if (saved === 'local' || saved === 'online') return saved;
+  // 手机原生 APK 首次打开且未填写后端地址时，默认使用本地离线模式
+  if (Capacitor.isNativePlatform() && !getApiBase()) {
+    return 'local';
+  }
+  return 'online';
 }
 
 export function setRunMode(mode: AppRunMode): void {
@@ -491,7 +499,6 @@ export const store = {
 
   async getDailyBrief(): Promise<DailyBrief> {
     if (getRunMode() === 'online') return api.getDailyBrief();
-    const db = loadLocal();
     return {
       generated_at: nowIso(),
       mode: 'local-offline',
@@ -499,5 +506,50 @@ export const store = {
       expiring_count: 0,
       insights: ['当前为纯本地离线模式，所有数据保存在本机，切换「在线模式」可开启后台智能分析与跨端同步。'],
     };
+  },
+
+  async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
+    const text = rawText.trim();
+    if (getRunMode() === 'online') return api.aiCommand(text);
+
+    // 本地离线模式同样支持：全天日程规划 / 单条日程 / 智能记账
+    if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
+      const d = new Date();
+      const dateStr = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      const items: Array<[string, string, TaskType, string]> = [
+        ['营养午餐提醒', '优先补充优质蛋白与深色蔬菜', 'meal', `${dateStr}T12:00:00`],
+        ['去生鲜超市买菜', '买菜完成后可一键记账并存入冰箱', 'grocery', `${dateStr}T17:30:00`],
+        ['健康晚餐提醒', '结合冰箱食材选择自己做或轻食外卖', 'meal', `${dateStr}T19:00:00`],
+        ['每日账单复盘与早睡', '核对今日花销与未完成事项', 'general', `${dateStr}T22:00:00`],
+      ];
+      for (const [title, description, task_type, remind_at] of items) {
+        await this.createAlarm({ title, description, task_type, remind_at });
+      }
+      return { action: 'plan_day', message: '已为你规划好 4 项今日生活日常！' };
+    }
+
+    if (/(提醒|闹铃|闹钟|买菜|吃饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
+      const task_type: TaskType = text.includes('买菜')
+        ? 'grocery'
+        : /(吃饭|午饭|晚饭|早餐)/.test(text)
+          ? 'meal'
+          : text.includes('还')
+            ? 'bill'
+            : 'general';
+      const target = new Date(Date.now() + 30 * 60000);
+      const m = text.match(/(\d{1,2})[点:：](\d{1,2})?/);
+      if (m) {
+        target.setHours(Math.min(23, Number(m[1])), m[2] ? Math.min(59, Number(m[2])) : 0, 0, 0);
+        if (target.getTime() <= Date.now()) target.setDate(target.getDate() + 1);
+      }
+      const remindAt = new Date(target.getTime() - target.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 19);
+      await this.createAlarm({ title: text, description: '由智能指令创建', task_type, remind_at: remindAt });
+      return { action: 'create_alarm', message: `已添加日程：${text}` };
+    }
+
+    const tx = await this.quickTransaction(text);
+    return { action: 'transaction', message: `已记账：${tx.category} ¥${tx.amount}（${tx.account}）` };
   },
 };

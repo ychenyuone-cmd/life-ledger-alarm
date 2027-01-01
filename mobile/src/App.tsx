@@ -228,12 +228,12 @@ export default function App() {
   const handleQuickSubmit = async () => {
     if (!quickText.trim()) return;
     try {
-      const created = await store.quickTransaction(quickText);
+      const res = await store.runAiCommand(quickText);
       setQuickText('');
-      showToast(`已记账：${created.category} ¥${created.amount}（${created.account}）`);
+      showToast(res.message);
       await refreshAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '识别失败');
+      showToast(err instanceof Error ? err.message : '指令识别失败');
     }
   };
 
@@ -423,10 +423,10 @@ export default function App() {
         </div>
       </div>
 
-      {/* 一句话智能快记条 */}
+      {/* 统一智能指令 / 快记条 */}
       <div className="quick-bar">
         <input
-          placeholder="一句话快记：如“午饭外卖花了28支付宝”"
+          placeholder="说一句话：如“安排今天日常”或“午饭花了28”"
           value={quickText}
           onChange={(e) => setQuickText(e.target.value)}
           onKeyDown={(e) => {

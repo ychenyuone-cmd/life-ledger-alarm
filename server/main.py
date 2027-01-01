@@ -892,6 +892,88 @@ def ai_daily_brief() -> dict:
     }
 
 
+@app.post("/api/ai/command")
+def ai_command(payload: QuickTextTx) -> dict:
+    """统一自然语言指令入口：支持一键安排全天日常、创建日程闹铃或快速记账。"""
+    text = payload.text.strip()
+    now_dt = datetime.now()
+
+    # 1. 识别“安排今天/一天日常/计划”类请求
+    if any(k in text for k in ("安排", "规划", "一天", "日常", "计划")) and not re.search(r"花了?\d+", text):
+        base_date = now_dt.strftime("%Y-%m-%d")
+        plan_items = [
+            ("营养午餐提醒", "优先补充优质蛋白与深色蔬菜", "meal", f"{base_date}T12:00:00"),
+            ("去生鲜超市买菜", "买菜完成后可一键记账并存入冰箱", "grocery", f"{base_date}T17:30:00"),
+            ("健康晚餐提醒", "结合冰箱食材选择自己做或轻食外卖", "meal", f"{base_date}T19:00:00"),
+            ("每日账单复盘与早睡", "核对今日花销与未完成事项", "general", f"{base_date}T22:00:00"),
+        ]
+        created_alarms = []
+        with get_conn() as conn:
+            for title, desc, ttype, remind_at in plan_items:
+                # 若时间已过则顺延到明天同时间
+                if remind_at <= now_dt.strftime("%Y-%m-%dT%H:%M:%S"):
+                    remind_at = (
+                        datetime.strptime(remind_at, "%Y-%m-%dT%H:%M:%S") + timedelta(days=1)
+                    ).strftime("%Y-%m-%dT%H:%M:%S")
+                cur = conn.execute(
+                    """
+                    INSERT INTO alarms (title, description, task_type, remind_at, snooze_minutes, repeat_rule)
+                    VALUES (?, ?, ?, ?, 10, 'none')
+                    """,
+                    (title, desc, ttype, remind_at),
+                )
+                created_alarms.append(
+                    dict(conn.execute("SELECT * FROM alarms WHERE id = ?", (cur.lastrowid,)).fetchone())
+                )
+        return {
+            "action": "plan_day",
+            "message": f"已为你规划好 {len(created_alarms)} 项生活日常（含吃饭营养与买菜联动）",
+            "alarms": created_alarms,
+        }
+
+    # 2. 识别单条“提醒/买菜/吃饭/闹钟”日程指令
+    if any(k in text for k in ("提醒", "闹铃", "闹钟", "买菜", "吃饭", "还款")) and not any(
+        k in text for k in ("花了", "消费", "支出", "付了")
+    ):
+        task_type: Literal["general", "grocery", "meal", "bill"] = (
+            "grocery"
+            if "买菜" in text
+            else ("meal" if any(k in text for k in ("吃饭", "午饭", "晚饭", "早餐")) else ("bill" if "还" in text else "general"))
+        )
+        m_hour = re.search(r"(\d{1,2})[点:：](\d{1,2})?", text)
+        if m_hour:
+            hour = min(23, int(m_hour.group(1)))
+            minute = min(59, int(m_hour.group(2))) if m_hour.group(2) else 0
+            target_dt = now_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if target_dt <= now_dt:
+                target_dt += timedelta(days=1)
+        else:
+            target_dt = now_dt + timedelta(minutes=30)
+
+        with get_conn() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO alarms (title, description, task_type, remind_at, snooze_minutes, repeat_rule)
+                VALUES (?, ?, ?, ?, 10, 'none')
+                """,
+                (text, "由智能指令创建", task_type, target_dt.strftime("%Y-%m-%dT%H:%M:%S")),
+            )
+            alarm_row = dict(conn.execute("SELECT * FROM alarms WHERE id = ?", (cur.lastrowid,)).fetchone())
+        return {
+            "action": "create_alarm",
+            "message": f"已添加日程：{alarm_row['title']}（{alarm_row['remind_at'].replace('T', ' ')[5:16]}）",
+            "alarm": alarm_row,
+        }
+
+    # 3. 否则走智能记账
+    tx = quick_create_transaction(payload)
+    return {
+        "action": "transaction",
+        "message": f"已记账：{tx['category']} ¥{tx['amount']}（{tx['account']}）",
+        "transaction": tx,
+    }
+
+
 @app.post("/api/nutrition/meals")
 def log_meal(payload: MealLogCreate) -> dict:
     now = _now_str()

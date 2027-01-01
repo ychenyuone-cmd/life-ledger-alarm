@@ -145,9 +145,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   });
+  const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || `请求失败 (${res.status})`);
+  }
+  if (!contentType.includes('application/json')) {
+    throw new Error('未连接到后端服务，请在设置填写后端地址或切换为「本地离线」');
   }
   return res.json() as Promise<T>;
 }
@@ -277,4 +281,9 @@ export const api = {
       expiring_count: number;
       insights: string[];
     }>('/api/ai/daily-brief'),
+  aiCommand: (text: string) =>
+    request<{ action: string; message: string }>('/api/ai/command', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
 };

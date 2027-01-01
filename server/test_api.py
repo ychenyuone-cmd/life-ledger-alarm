@@ -160,6 +160,16 @@ class TestLifeLedgerAlarm(unittest.TestCase):
         self.assertEqual(ingest_data["transaction"]["linked_alarm_id"], g2_id)
         self.assertEqual(ingest_data["matched_alarm"]["status"], "done")
 
+        # 12. 验证统一自然语言指令接口（安排一天日常 + 单条日程）
+        res_cmd1 = self.client.post("/api/ai/command", json={"text": "可以安排我今天一天的日常吗？"})
+        self.assertEqual(res_cmd1.status_code, 200)
+        self.assertEqual(res_cmd1.json()["action"], "plan_day")
+        self.assertEqual(len(res_cmd1.json()["alarms"]), 4)
+
+        res_cmd2 = self.client.post("/api/ai/command", json={"text": "晚上8点提醒我喝牛奶"})
+        self.assertEqual(res_cmd2.status_code, 200)
+        self.assertEqual(res_cmd2.json()["action"], "create_alarm")
+
 
 if __name__ == "__main__":
     unittest.main()
