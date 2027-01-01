@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.16",
-  "apkVersion": "1.9.8",
+  "webVersion": "v1.0.0",
+  "apkVersion": "2.0.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v0.9.16：全面完善账本功能（支持月份切换、收入/支出双环形图、账户汇总、搜索、按日分组及点击编辑单笔账单）"
+  "notes": "小满生活 v1.0.0 / 2.0.0 正式大版本：固定签名永久免卸载覆盖升级、三星级独立响铃闭环、居中现代时间轴、个人健康中心、全功能账本及全链路隐私安全加固"
 }
