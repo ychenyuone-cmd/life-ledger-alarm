@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">记账闹铃</string>
-    <string name="title_activity_main">记账闹铃</string>
+    <string name="app_name">小满生活</string>
+    <string name="title_activity_main">小满生活</string>
     <string name="package_name">com.lifeledger.alarm</string>
     <string name="custom_url_scheme">com.lifeledger.alarm</string>
 </resources>

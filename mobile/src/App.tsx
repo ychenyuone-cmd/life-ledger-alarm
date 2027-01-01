@@ -44,6 +44,7 @@ import {
   startRingtone,
   stopRingtone,
   syncNativeAlarms,
+  syncToSystemClockAlarm,
 } from './notifications';
 
 const COMMON_GROCERIES = ['番茄', '鸡蛋', '牛肉', '西兰花', '鸡胸肉', '油麦菜', '鲈鱼', '豆腐', '南瓜'];
@@ -51,7 +52,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.1';
+const APP_VERSION = 'v0.6.2';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -105,9 +106,10 @@ export default function App() {
   const [adjustTitle, setAdjustTitle] = useState('');
   const [adjustDesc, setAdjustDesc] = useState('');
   const [adjustTime, setAdjustTime] = useState('');
+  const [adjustEndTime, setAdjustEndTime] = useState('');
   const [adjustRemind, setAdjustRemind] = useState(true);
   const [adjustLead, setAdjustLead] = useState(0);
-  const [nextTaskAction, setNextTaskAction] = useState<'none' | 'shift_next' | 'cancel_next'>('none');
+  const [conflictAction, setConflictAction] = useState<'keep' | 'shift_conflict' | 'cancel_conflict'>('keep');
   const [newSubtaskInput, setNewSubtaskInput] = useState('');
 
   const [groceryPicked, setGroceryPicked] = useState<string[]>(['番茄', '鸡蛋']);
@@ -123,6 +125,7 @@ export default function App() {
   const [alarmType, setAlarmType] = useState<TaskType>('general');
   const [alarmPriority, setAlarmPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [alarmTime, setAlarmTime] = useState(() => offsetLocalIso(30));
+  const [alarmEndTime, setAlarmEndTime] = useState(() => offsetLocalIso(60));
   const [alarmSnooze, setAlarmSnooze] = useState(10);
   const [alarmRemind, setAlarmRemind] = useState(true);
   const [alarmLead, setAlarmLead] = useState(0);
@@ -256,12 +259,23 @@ export default function App() {
     setAdjustTitle(alarm.title);
     setAdjustDesc(alarm.description || '');
     setAdjustTime(alarm.remind_at.slice(0, 16));
+    if (alarm.end_at) {
+      setAdjustEndTime(alarm.end_at.slice(0, 16));
+    } else {
+      const d = new Date(new Date(alarm.remind_at).getTime() + 30 * 60000);
+      setAdjustEndTime(new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    }
     setAdjustRemind(alarm.remind_enabled !== false);
     setAdjustLead(alarm.lead_minutes || 0);
-    setNextTaskAction('none');
+    setConflictAction('keep');
     setNewSubtaskInput('');
     setAdjustModalAlarm(alarm);
   };
+
+  const detectedConflicts = useMemo(() => {
+    if (!adjustModalAlarm) return [];
+    return store.findConflicts(adjustModalAlarm.id, adjustTime, adjustEndTime);
+  }, [adjustModalAlarm, adjustTime, adjustEndTime]);
 
   const openSmartComplete = (alarm: AlarmItem) => {
     stopRingtone();
@@ -741,6 +755,11 @@ export default function App() {
                         <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
                       )}
                       <span className="tl-time">{timeStr}</span>
+                      {alarm.end_at && (
+                        <span style={{ fontSize: 10, color: 'var(--muted)' }}>
+                          {alarm.end_at.slice(11, 16)}
+                        </span>
+                      )}
                       <span className={`tl-dot ${isOverdue ? 'overdue' : ''}`} />
                       {!isLast && <span className="tl-line" />}
                     </div>
@@ -1909,34 +1928,64 @@ export default function App() {
               onChange={(e) => setAdjustDesc(e.target.value)}
             />
 
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>新的开始时间</div>
-            <input
-              className="input"
-              type="datetime-local"
-              value={adjustTime}
-              onChange={(e) => setAdjustTime(e.target.value)}
-            />
+            <div className="row-between" style={{ marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的开始时间</div>
+                <input
+                  className="input"
+                  type="datetime-local"
+                  value={adjustTime}
+                  onChange={(e) => setAdjustTime(e.target.value)}
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的结束时间</div>
+                <input
+                  className="input"
+                  type="datetime-local"
+                  value={adjustEndTime}
+                  onChange={(e) => setAdjustEndTime(e.target.value)}
+                />
+              </div>
+            </div>
 
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
-              对紧挨着的下一任务的影响（仅影响下一项）
-            </div>
-            <div className="chip-group" style={{ marginTop: 6 }}>
-              {(
-                [
-                  ['none', '不顺延（仅改本项）'],
-                  ['shift_next', '仅顺延下一项'],
-                  ['cancel_next', '取消下一项'],
-                ] as const
-              ).map(([act, label]) => (
-                <button
-                  key={act}
-                  className={`chip ${nextTaskAction === act ? 'selected' : ''}`}
-                  onClick={() => setNextTaskAction(act)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {detectedConflicts.length > 0 && (
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'var(--red-soft)',
+                  border: '1px solid rgba(220, 38, 38, 0.25)',
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--red)' }}>
+                  ⚠️ 检测到与以下 {detectedConflicts.length} 项日程时间冲突：
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text)', marginTop: 4 }}>
+                  {detectedConflicts
+                    .map((c) => `${c.remind_at.slice(11, 16)}-${(c.end_at || '').slice(11, 16)} ${c.title}`)
+                    .join('；')}
+                </div>
+                <div className="chip-group" style={{ marginTop: 8 }}>
+                  {(
+                    [
+                      ['shift_conflict', '顺延冲突日程'],
+                      ['cancel_conflict', '取消冲突日程'],
+                      ['keep', '允许时间重叠'],
+                    ] as const
+                  ).map(([act, label]) => (
+                    <button
+                      key={act}
+                      className={`chip ${conflictAction === act ? 'selected' : ''}`}
+                      onClick={() => setConflictAction(act)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>响铃提醒设置</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
@@ -1963,6 +2012,16 @@ export default function App() {
                 onClick={() => setAdjustRemind(false)}
               >
                 🔕 静音不响
+              </button>
+              <button
+                className="chip"
+                onClick={() =>
+                  void syncToSystemClockAlarm(adjustTime, adjustTitle).then((ok) =>
+                    showToast(ok ? '已写入三星系统时钟闹钟' : '仅在手机 App 内支持写入系统时钟'),
+                  )
+                }
+              >
+                ⏰ 写入系统时钟
               </button>
             </div>
 
@@ -2006,9 +2065,10 @@ export default function App() {
                       title: adjustTitle,
                       description: adjustDesc,
                       remind_at: adjustTime,
+                      end_at: adjustEndTime,
                       remind_enabled: adjustRemind,
                       lead_minutes: adjustLead,
-                      next_action: nextTaskAction,
+                      conflict_action: detectedConflicts.length > 0 ? conflictAction : 'keep',
                       status: 'pending',
                     })
                     .then(() => {
@@ -2135,13 +2195,26 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>开始时间</div>
-            <input
-              className="input"
-              type="datetime-local"
-              value={alarmTime}
-              onChange={(e) => setAlarmTime(e.target.value)}
-            />
+            <div className="row-between" style={{ marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>开始时间</div>
+                <input
+                  className="input"
+                  type="datetime-local"
+                  value={alarmTime}
+                  onChange={(e) => setAlarmTime(e.target.value)}
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>结束时间</div>
+                <input
+                  className="input"
+                  type="datetime-local"
+                  value={alarmEndTime}
+                  onChange={(e) => setAlarmEndTime(e.target.value)}
+                />
+              </div>
+            </div>
             <div className="row-between" style={{ marginTop: 10 }}>
               <div className="chip-group" style={{ marginTop: 0 }}>
                 {[5, 10, 30].map((m) => (
@@ -2179,6 +2252,7 @@ export default function App() {
                       remind_enabled: alarmRemind,
                       lead_minutes: alarmLead,
                       remind_at: alarmTime,
+                      end_at: alarmEndTime,
                       snooze_minutes: alarmSnooze,
                       amount: parsedAmount > 0 ? parsedAmount : undefined,
                       tx_type: parsedAmount > 0 ? 'expense' : undefined,

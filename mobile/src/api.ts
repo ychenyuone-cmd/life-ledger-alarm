@@ -47,6 +47,7 @@ export interface AlarmItem {
   remind_enabled?: boolean;
   lead_minutes?: number;
   remind_at: string;
+  end_at?: string;
   status: 'pending' | 'snoozed' | 'done' | 'skipped';
   snooze_minutes: number;
   repeat_rule: 'none' | 'daily' | 'weekly' | 'monthly';

@@ -1,6 +1,14 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { AlarmItem } from './api';
+
+interface NativeAlarmPluginInterface {
+  scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<void>;
+  cancelNativeAlarm(opts: { id: number }): Promise<void>;
+  setSystemClockAlarm(opts: { hour: number; minute: number; message: string }): Promise<void>;
+}
+
+const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
 
 let audioCtx: AudioContext | null = null;
 let ringTimer: number | null = null;
@@ -102,57 +110,76 @@ export async function setupNativeNotifications(
   });
 }
 
-/** 将未完成的日程同步到 Android 原生本地定时通知队列。 */
+/** 将未完成的日程同步到 Android 原生闹钟引擎（AlarmManager.setAlarmClock 持续响铃）。 */
 export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
 
-  const pending = await LocalNotifications.getPending();
-  if (pending.notifications.length > 0) {
-    await LocalNotifications.cancel(pending);
-  }
-
   const now = Date.now();
-  const futureNotifications = alarms
-    .filter((a) => (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false)
-    .map((a) => {
-      const leadMs = (a.lead_minutes || 0) * 60000;
-      const targetMs = new Date(a.remind_at).getTime() - leadMs;
-      const scheduleAt = targetMs > now ? new Date(targetMs) : new Date(now + 2000);
-      return {
-        id: a.id,
-        title: `⏰ ${a.title}`,
-        body: a.description || '点击「已完成」或「推迟 10 分钟」',
-        schedule: { at: scheduleAt, allowWhileIdle: true },
-        channelId: 'strong_alarm_v2',
-        actionTypeId: 'ALARM_ACTIONS',
-        ongoing: true,
-      };
-    });
-
-  if (futureNotifications.length > 0) {
-    await LocalNotifications.schedule({ notifications: futureNotifications });
+  for (const a of alarms) {
+    const isActive = (a.status === 'pending' || a.status === 'snoozed') && a.remind_enabled !== false;
+    const leadMs = (a.lead_minutes || 0) * 60000;
+    const targetMs = new Date(a.remind_at).getTime() - leadMs;
+    try {
+      if (isActive && targetMs > now) {
+        await NativeAlarm.scheduleNativeAlarm({
+          id: a.id,
+          title: a.title,
+          triggerAtMs: targetMs,
+        });
+      } else {
+        await NativeAlarm.cancelNativeAlarm({ id: a.id });
+      }
+    } catch {
+      // 兼容旧版壳
+    }
   }
 }
 
-/** 发送一条 5 秒后触发的测试通知，验证手机后台/锁屏响铃权限。 */
+/** 直接调用三星/Android 系统自带时钟 App 写入一条原生闹钟。 */
+export async function syncToSystemClockAlarm(remindAtIso: string, message: string): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  const d = new Date(remindAtIso);
+  if (Number.isNaN(d.getTime())) return false;
+  try {
+    await NativeAlarm.setSystemClockAlarm({
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      message: `小满：${message}`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 发送一条 5 秒后触发的测试原生闹钟，验证全屏响铃与 ALARM 通道。 */
 export async function scheduleTestAlarm5Sec(): Promise<boolean> {
   const ok = await requestAlarmPermissions();
   if (!ok) return false;
 
   if (Capacitor.isNativePlatform()) {
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: 999999,
-          title: '⏰ 小满生活闹铃测试',
-          body: '如果你看到并听到了这条提醒，说明手机闹铃权限已完全正常！',
-          schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
-          channelId: 'strong_alarm_v2',
-          actionTypeId: 'ALARM_ACTIONS',
-        },
-      ],
-    });
-    return true;
+    try {
+      await NativeAlarm.scheduleNativeAlarm({
+        id: 999999,
+        title: '小满生活 · 原生闹铃通道测试',
+        triggerAtMs: Date.now() + 5000,
+      });
+      return true;
+    } catch {
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: 999999,
+            title: '⏰ 小满生活闹铃测试',
+            body: '如果你看到并听到了这条提醒，说明手机闹铃权限已正常！',
+            schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
+            channelId: 'strong_alarm_v2',
+            actionTypeId: 'ALARM_ACTIONS',
+          },
+        ],
+      });
+      return true;
+    }
   }
 
   window.setTimeout(() => {

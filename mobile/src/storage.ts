@@ -264,6 +264,7 @@ export const store = {
     remind_enabled?: boolean;
     lead_minutes?: number;
     remind_at: string;
+    end_at?: string;
     snooze_minutes?: number;
     amount?: number;
     tx_type?: 'expense' | 'income';
@@ -271,6 +272,13 @@ export const store = {
   }): Promise<AlarmItem> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.createAlarm(data);
     const db = loadLocal();
+    const startIso = data.remind_at.replace(' ', 'T');
+    const pad = (n: number) => String(n).padStart(2, '0');
+    let endIso = data.end_at ? data.end_at.replace(' ', 'T') : '';
+    if (!endIso) {
+      const endD = new Date(new Date(startIso).getTime() + 30 * 60000);
+      endIso = `${endD.getFullYear()}-${pad(endD.getMonth() + 1)}-${pad(endD.getDate())}T${pad(endD.getHours())}:${pad(endD.getMinutes())}:00`;
+    }
     const alarm: AlarmItem = {
       id: db.nextId++,
       title: data.title,
@@ -280,7 +288,8 @@ export const store = {
       subtasks: data.subtasks || [],
       remind_enabled: data.remind_enabled ?? true,
       lead_minutes: data.lead_minutes ?? 0,
-      remind_at: data.remind_at.replace(' ', 'T'),
+      remind_at: startIso,
+      end_at: endIso,
       status: 'pending',
       snooze_minutes: data.snooze_minutes ?? 10,
       repeat_rule: 'none',
@@ -389,18 +398,36 @@ export const store = {
     saveLocal(db);
   },
 
+  findConflicts(excludeId: number | null, startIso: string, endIso: string): AlarmItem[] {
+    if (!startIso || !endIso) return [];
+    const sA = new Date(startIso).getTime();
+    const eA = new Date(endIso).getTime();
+    if (Number.isNaN(sA) || Number.isNaN(eA) || eA <= sA) return [];
+    const db = loadLocal();
+    return db.alarms
+      .filter((other) => {
+        if (excludeId !== null && other.id === excludeId) return false;
+        if (other.status !== 'pending' && other.status !== 'snoozed') return false;
+        const sB = new Date(other.remind_at).getTime();
+        const eB = other.end_at ? new Date(other.end_at).getTime() : sB + 30 * 60000;
+        return sA < eB && eA > sB;
+      })
+      .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+  },
+
   async updateAlarm(
     id: number,
     patch: {
       title?: string;
       description?: string;
       remind_at?: string;
+      end_at?: string;
       status?: AlarmItem['status'];
       priority?: 'high' | 'medium' | 'low';
       subtasks?: SubTask[];
       remind_enabled?: boolean;
       lead_minutes?: number;
-      next_action?: 'none' | 'shift_next' | 'cancel_next';
+      conflict_action?: 'keep' | 'shift_conflict' | 'cancel_conflict';
     },
   ): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) {
@@ -411,42 +438,51 @@ export const store = {
     const alarm = db.alarms.find((a) => a.id === id);
     if (!alarm) return;
 
-    const oldMs = new Date(alarm.remind_at).getTime();
     if (patch.title !== undefined) alarm.title = patch.title.trim() || alarm.title;
     if (patch.description !== undefined) alarm.description = patch.description.trim();
     if (patch.remind_at !== undefined) alarm.remind_at = patch.remind_at.replace(' ', 'T');
+    if (patch.end_at !== undefined) alarm.end_at = patch.end_at.replace(' ', 'T');
     if (patch.status !== undefined) alarm.status = patch.status;
     if (patch.priority !== undefined) alarm.priority = patch.priority;
     if (patch.subtasks !== undefined) alarm.subtasks = patch.subtasks;
     if (patch.remind_enabled !== undefined) alarm.remind_enabled = patch.remind_enabled;
     if (patch.lead_minutes !== undefined) alarm.lead_minutes = patch.lead_minutes;
 
-    // 当前任务发生时间变动时，仅对紧挨着的“下一项未完成任务”生效（不连锁影响更后面的任务）
-    if (patch.next_action && patch.next_action !== 'none' && patch.remind_at) {
-      const dayPrefix = alarm.remind_at.slice(0, 10);
-      const nextOne = db.alarms
-        .filter(
-          (other) =>
-            other.id !== id &&
-            (other.status === 'pending' || other.status === 'snoozed') &&
-            other.remind_at.slice(0, 10) === dayPrefix &&
-            new Date(other.remind_at).getTime() >= oldMs,
-        )
-        .sort((a, b) => a.remind_at.localeCompare(b.remind_at))[0];
+    // 仅对时间真正重叠冲突的任务做对应处理（默认保留不乱动其他任务）
+    if (patch.conflict_action && patch.conflict_action !== 'keep') {
+      const sA = new Date(alarm.remind_at).getTime();
+      const eA = alarm.end_at ? new Date(alarm.end_at).getTime() : sA + 30 * 60000;
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const fmtIso = (ms: number) => {
+        const d = new Date(ms);
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+      };
 
-      if (nextOne) {
-        if (patch.next_action === 'cancel_next') {
-          nextOne.status = 'skipped';
-          nextOne.completed_at = nowIso();
-        } else if (patch.next_action === 'shift_next') {
-          const newMs = new Date(alarm.remind_at).getTime();
-          const diffMs = newMs - oldMs;
-          if (diffMs > 0) {
-            const pad = (n: number) => String(n).padStart(2, '0');
-            const shifted = new Date(new Date(nextOne.remind_at).getTime() + diffMs);
-            nextOne.remind_at = `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}T${pad(shifted.getHours())}:${pad(shifted.getMinutes())}:00`;
-          }
-        }
+      const conflicts = db.alarms.filter((other) => {
+        if (other.id === id) return false;
+        if (other.status !== 'pending' && other.status !== 'snoozed') return false;
+        const sB = new Date(other.remind_at).getTime();
+        const eB = other.end_at ? new Date(other.end_at).getTime() : sB + 30 * 60000;
+        return sA < eB && eA > sB;
+      });
+
+      if (patch.conflict_action === 'cancel_conflict') {
+        conflicts.forEach((c) => {
+          c.status = 'skipped';
+          c.completed_at = nowIso();
+        });
+      } else if (patch.conflict_action === 'shift_conflict') {
+        let cursorMs = eA;
+        conflicts
+          .sort((a, b) => a.remind_at.localeCompare(b.remind_at))
+          .forEach((c) => {
+            const cStart = new Date(c.remind_at).getTime();
+            const cEnd = c.end_at ? new Date(c.end_at).getTime() : cStart + 30 * 60000;
+            const duration = Math.max(15 * 60000, cEnd - cStart);
+            c.remind_at = fmtIso(cursorMs);
+            c.end_at = fmtIso(cursorMs + duration);
+            cursorMs += duration;
+          });
       }
     }
     saveLocal(db);
@@ -719,15 +755,15 @@ export const store = {
       const toIso = (d: Date) =>
         `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 
-      const template: Array<[number, number, string, string, TaskType, 'income' | undefined, string | undefined]> = [
-        [9, 30, '开始：特产代销选品发圈', '发1-2款高转化特产图文', 'general', undefined, undefined],
-        [10, 45, '开始：错峰早午饭（备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal', undefined, undefined],
-        [11, 15, '开始：午高峰跑单', '专注接单，下一日程开始时再填本时段跑单收入', 'bill', 'income', '跑单收入'],
-        [14, 0, '开始：特产代销核对订单发厂家', '提交一件代发订单，下一项开始时填代销利润', 'bill', 'income', '特产代销'],
-        [16, 40, '开始：晚高峰前顺路买菜', '按采购核对单买菜，结束后填花费并入库', 'grocery', undefined, undefined],
-        [17, 30, '开始：晚高峰跑单', '专注晚高峰冲单，20:30 吃晚饭时再填跑单收入', 'bill', 'income', '跑单收入'],
-        [20, 30, '开始：快手营养晚餐', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', undefined, undefined],
-        [22, 0, '开始：全天收支与售后核对', '核对跑单/代销利润与油电成本', 'general', undefined, undefined],
+      const template: Array<[number, number, number, number, string, string, TaskType, 'income' | undefined, string | undefined]> = [
+        [9, 30, 10, 15, '开始：特产代销选品发圈', '发1-2款高转化特产图文', 'general', undefined, undefined],
+        [10, 45, 11, 15, '开始：错峰早午饭（备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal', undefined, undefined],
+        [11, 15, 14, 0, '开始：午高峰跑单', '专注接单，下一日程开始时再填本时段跑单收入', 'bill', 'income', '跑单收入'],
+        [14, 0, 14, 45, '开始：特产代销核对订单发厂家', '提交一件代发订单，下一项开始时填代销利润', 'bill', 'income', '特产代销'],
+        [16, 40, 17, 20, '开始：晚高峰前顺路买菜', '按采购核对单买菜，结束后填花费并入库', 'grocery', undefined, undefined],
+        [17, 30, 20, 30, '开始：晚高峰跑单', '专注晚高峰冲单，20:30 吃晚饭时再填跑单收入', 'bill', 'income', '跑单收入'],
+        [20, 30, 21, 10, '开始：快手营养晚餐', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', undefined, undefined],
+        [22, 0, 22, 30, '开始：全天收支与售后核对', '核对跑单/代销利润与油电成本', 'general', undefined, undefined],
       ];
 
       // 只挑选今天当前时间之后的节点；若今天所有节点都已过（22点后），则排明天全天
@@ -763,9 +799,11 @@ export const store = {
           : '冰箱食材已齐，可顺路补充水果或鸡蛋';
 
       // 为特产代销、跑单与买菜等日程附带可勾选子任务清单
-      for (const [h, m, title, description, task_type, tx_type, category] of picked) {
+      for (const [h, m, eh, em, title, description, task_type, tx_type, category] of picked) {
         const t = new Date(baseDate);
         t.setHours(h, m, 0, 0);
+        const et = new Date(baseDate);
+        et.setHours(eh, em, 0, 0);
         const finalDesc = task_type === 'grocery' ? groceryDesc : description;
         const subtasks: SubTask[] =
           task_type === 'grocery'
@@ -793,6 +831,7 @@ export const store = {
           priority: task_type === 'bill' ? 'high' : 'medium',
           subtasks,
           remind_at: toIso(t),
+          end_at: toIso(et),
           tx_type,
           category,
         });
