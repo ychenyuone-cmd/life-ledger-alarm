@@ -51,9 +51,10 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.4.5';
+const APP_VERSION = 'v0.5.0';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
+type TimelineFilter = 'today' | 'tomorrow' | 'all';
 
 const SCENE_META: Record<TaskType, { label: string; cls: string }> = {
   grocery: { label: '买菜采购', cls: 'tag-grocery' },
@@ -76,6 +77,8 @@ function targetHourIso(hour: number, minute = 0): string {
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('timeline');
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('today');
+  const [showFinished, setShowFinished] = useState(false);
   const [runMode, setRunModeState] = useState<AppRunMode>(getRunMode());
   const [dark, setDark] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
@@ -112,9 +115,14 @@ export default function App() {
 
   const [alarmTitle, setAlarmTitle] = useState('');
   const [alarmType, setAlarmType] = useState<TaskType>('general');
+  const [alarmPriority, setAlarmPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [alarmTime, setAlarmTime] = useState(() => offsetLocalIso(30));
   const [alarmSnooze, setAlarmSnooze] = useState(10);
   const [alarmAmount, setAlarmAmount] = useState('');
+
+  // 烹饪/专注倒计时器状态
+  const [timerLabel, setTimerLabel] = useState('');
+  const [timerSeconds, setTimerSeconds] = useState(0);
 
   const [txType, setTxType] = useState<'expense' | 'income'>('expense');
   const [txAmount, setTxAmount] = useState('');
@@ -140,6 +148,28 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(''), 2500);
+  };
+
+  useEffect(() => {
+    if (timerSeconds <= 0) return;
+    const t = window.setInterval(() => {
+      setTimerSeconds((prev) => {
+        if (prev <= 1) {
+          startRingtone();
+          showToast(`⏰ 计时结束：${timerLabel || '可以关火/进入下一步啦'}！`);
+          window.setTimeout(stopRingtone, 4000);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [timerSeconds, timerLabel]);
+
+  const startCookTimer = (label: string, minutes: number) => {
+    setTimerLabel(label);
+    setTimerSeconds(Math.max(1, Math.round(minutes * 60)));
+    showToast(`已启动「${label}」${minutes}分钟倒计时`);
   };
 
   const refreshAll = useCallback(async () => {
@@ -343,6 +373,26 @@ export default function App() {
   }, [nutrition]);
 
   const doneCount = alarms.filter((a) => a.status === 'done').length;
+
+  const { activeAlarms, finishedAlarms } = useMemo(() => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayD = new Date();
+    const todayStr = `${todayD.getFullYear()}-${pad(todayD.getMonth() + 1)}-${pad(todayD.getDate())}`;
+    const tomD = new Date(todayD);
+    tomD.setDate(tomD.getDate() + 1);
+    const tomStr = `${tomD.getFullYear()}-${pad(tomD.getMonth() + 1)}-${pad(tomD.getDate())}`;
+
+    const filtered = alarms.filter((a) => {
+      const d = a.remind_at.slice(0, 10);
+      if (timelineFilter === 'today') return d === todayStr;
+      if (timelineFilter === 'tomorrow') return d === tomStr;
+      return true;
+    });
+    return {
+      activeAlarms: filtered.filter((a) => a.status === 'pending' || a.status === 'snoozed'),
+      finishedAlarms: filtered.filter((a) => a.status === 'done' || a.status === 'skipped'),
+    };
+  }, [alarms, timelineFilter]);
   const budgetPct = useMemo(() => {
     if (!summary?.budget_limit || summary.budget_limit <= 0) return 0;
     return Math.min(100, Math.round((summary.total_expense / summary.budget_limit) * 100));
@@ -351,6 +401,33 @@ export default function App() {
   return (
     <div className="app-shell">
       {toastMsg ? <div className="toast-pill">{toastMsg}</div> : null}
+
+      {timerSeconds > 0 && (
+        <div
+          className="timeline-card row-between"
+          style={{
+            marginBottom: 12,
+            background: 'var(--orange-soft)',
+            borderColor: 'var(--orange)',
+            padding: '10px 14px',
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--orange)' }}>
+            ⏱️ {timerLabel} · {Math.floor(timerSeconds / 60)}:
+            {String(timerSeconds % 60).padStart(2, '0')}
+          </span>
+          <button
+            className="btn btn-soft"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            onClick={() => {
+              stopRingtone();
+              setTimerSeconds(0);
+            }}
+          >
+            取消计时
+          </button>
+        </div>
+      )}
 
       {/* 顶部栏 */}
       <div className="header-bar">
@@ -478,7 +555,7 @@ export default function App() {
 
           <div className="section-header">
             <span className="section-title">
-              <CalendarClock size={18} color="var(--primary)" /> 今日生活时间轴
+              <CalendarClock size={18} color="var(--primary)" /> 生活时间轴
             </span>
             {alarms.length === 0 ? (
               <button
@@ -509,17 +586,33 @@ export default function App() {
             )}
           </div>
 
-          {alarms.length === 0 ? (
+          <div className="chip-group" style={{ marginTop: 0, marginBottom: 12 }}>
+            {(
+              [
+                ['today', '今日'],
+                ['tomorrow', '明日'],
+                ['all', '全部'],
+              ] as Array<[TimelineFilter, string]>
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                className={`chip ${timelineFilter === k ? 'selected' : ''}`}
+                onClick={() => setTimelineFilter(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {activeAlarms.length === 0 && finishedAlarms.length === 0 ? (
             <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
-              今天还没有安排哦～<br />
-              点击右上角 <strong>一键排全天</strong>，或上方输入 <strong>“安排今天日常”</strong> 立即生成午晚高峰跑单与特产代销计划！
+              当前视图暂无安排～<br />
+              点击右上角 <strong>+ 新建</strong>，或上方输入 <strong>“安排今天日常”</strong> 立即生成午晚高峰跑单与特产代销计划！
             </div>
           ) : (
             <div className="timeline-wrapper">
-              {alarms.map((alarm, idx) => {
-                const isFinished = alarm.status === 'done' || alarm.status === 'skipped';
-                const isOverdue =
-                  !isFinished && new Date(alarm.remind_at).getTime() <= Date.now();
+              {activeAlarms.map((alarm, idx) => {
+                const isOverdue = new Date(alarm.remind_at).getTime() <= Date.now();
                 const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
                 const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
                 const datePart = alarm.remind_at.slice(0, 10);
@@ -527,24 +620,25 @@ export default function App() {
                   .toISOString()
                   .slice(0, 10);
                 const dayLabel = datePart === todayIso ? '今天' : datePart.slice(5);
-                const isLast = idx === alarms.length - 1;
+                const isLast = idx === activeAlarms.length - 1;
+                const priColor =
+                  alarm.priority === 'high'
+                    ? '#ef4444'
+                    : alarm.priority === 'low'
+                      ? '#94a3b8'
+                      : '#2563eb';
                 return (
                   <div key={alarm.id} className="tl-row">
                     <div className="tl-axis">
                       <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
                       <span className="tl-time">{timeStr}</span>
-                      <span
-                        className={`tl-dot ${
-                          isFinished ? 'done' : isOverdue ? 'overdue' : ''
-                        }`}
-                      />
+                      <span className={`tl-dot ${isOverdue ? 'overdue' : ''}`} />
                       {!isLast && <span className="tl-line" />}
                     </div>
                     <div className="tl-content">
                       <div
-                        className={`timeline-card ${isOverdue ? 'overdue' : ''} ${
-                          isFinished ? 'done' : ''
-                        }`}
+                        className={`timeline-card ${isOverdue ? 'overdue' : ''}`}
+                        style={{ borderLeft: `4px solid ${priColor}` }}
                       >
                         <div className="row-between">
                           <span className={`scene-tag ${scene.cls}`}>
@@ -554,87 +648,146 @@ export default function App() {
                             {alarm.task_type === 'general' && <BellRing size={12} />}
                             {scene.label}
                           </span>
-                          <span
-                            className={`status-pill ${
-                              alarm.status === 'done' ? 'done' : isOverdue ? 'overdue' : ''
-                            }`}
-                          >
-                            {alarm.status === 'done'
-                              ? '已完成'
-                              : alarm.status === 'skipped'
-                                ? '已不接受'
-                                : isOverdue
-                                  ? '已到点'
-                                  : alarm.status === 'snoozed'
-                                    ? `推迟${alarm.remind_count}次`
-                                    : '待执行'}
+                          <span className={`status-pill ${isOverdue ? 'overdue' : ''}`}>
+                            {isOverdue
+                              ? '已到点'
+                              : alarm.status === 'snoozed'
+                                ? `推迟${alarm.remind_count}次`
+                                : '待执行'}
                           </span>
                         </div>
 
-                        <div
-                          style={{
-                            fontSize: 15.5,
-                            fontWeight: 700,
-                            marginTop: 8,
-                            textDecoration: alarm.status === 'skipped' ? 'line-through' : 'none',
-                          }}
-                        >
-                          {alarm.title}
-                        </div>
+                        <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{alarm.title}</div>
                         {alarm.description ? (
                           <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
                             {alarm.description}
                           </div>
                         ) : null}
 
-                        {!isFinished && (
-                          <div className="btn-row">
-                            <button
-                              className={`btn ${
-                                alarm.task_type === 'meal'
-                                  ? 'btn-orange'
-                                  : alarm.task_type === 'grocery'
-                                    ? 'btn-green'
-                                    : 'btn-primary'
-                              }`}
-                              style={{ flex: 1, padding: '9px 10px' }}
-                              onClick={() => openSmartComplete(alarm)}
-                            >
-                              <CheckCircle2 size={15} />
-                              {alarm.task_type === 'grocery'
-                                ? '买完了'
-                                : alarm.task_type === 'meal'
-                                  ? '去吃饭'
-                                  : '完成'}
-                            </button>
-                            <button
-                              className="btn btn-soft"
-                              style={{ padding: '9px 10px' }}
-                              onClick={() => openAdjustModal(alarm)}
-                            >
-                              调时间
-                            </button>
-                            <button
-                              className="btn btn-soft"
-                              style={{ padding: '9px 10px', color: 'var(--muted)' }}
-                              onClick={() => openAdjustModal(alarm)}
-                            >
-                              不接受
-                            </button>
-                            <button
-                              className="btn btn-danger-soft"
-                              style={{ padding: '9px 9px' }}
-                              onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                        {alarm.subtasks && alarm.subtasks.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              padding: '8px 10px',
+                              borderRadius: 12,
+                              background: 'var(--surface-soft)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                            }}
+                          >
+                            {alarm.subtasks.map((st) => (
+                              <label
+                                key={st.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  fontSize: 12.5,
+                                  cursor: 'pointer',
+                                  textDecoration: st.done ? 'line-through' : 'none',
+                                  color: st.done ? 'var(--muted)' : 'var(--text)',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={st.done}
+                                  onChange={() => void store.toggleSubtask(alarm.id, st.id).then(refreshAll)}
+                                />
+                                <span>{st.title}</span>
+                              </label>
+                            ))}
                           </div>
                         )}
+
+                        <div className="btn-row">
+                          <button
+                            className={`btn ${
+                              alarm.task_type === 'meal'
+                                ? 'btn-orange'
+                                : alarm.task_type === 'grocery'
+                                  ? 'btn-green'
+                                  : 'btn-primary'
+                            }`}
+                            style={{ flex: 1, padding: '9px 10px' }}
+                            onClick={() => openSmartComplete(alarm)}
+                          >
+                            <CheckCircle2 size={15} />
+                            {alarm.task_type === 'grocery'
+                              ? '买完了'
+                              : alarm.task_type === 'meal'
+                                ? '去吃饭'
+                                : '完成'}
+                          </button>
+                          <button
+                            className="btn btn-soft"
+                            style={{ padding: '9px 10px' }}
+                            onClick={() => openAdjustModal(alarm)}
+                          >
+                            调时间
+                          </button>
+                          <button
+                            className="btn btn-soft"
+                            style={{ padding: '9px 10px', color: 'var(--muted)' }}
+                            onClick={() => openAdjustModal(alarm)}
+                          >
+                            不接受
+                          </button>
+                          <button
+                            className="btn btn-danger-soft"
+                            style={{ padding: '9px 9px' }}
+                            onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
                 );
               })}
+
+              {finishedAlarms.length > 0 && (
+                <div>
+                  <button
+                    className="btn btn-soft"
+                    style={{ width: '100%', fontSize: 12.5, color: 'var(--muted)' }}
+                    onClick={() => setShowFinished((s) => !s)}
+                  >
+                    {showFinished ? '收起已处理日程' : `查看已处理日程 (${finishedAlarms.length})`}
+                  </button>
+                  {showFinished && (
+                    <div className="timeline-wrapper" style={{ marginTop: 10 }}>
+                      {finishedAlarms.map((alarm) => (
+                        <div key={alarm.id} className="timeline-card done row-between">
+                          <div>
+                            <div
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                textDecoration: alarm.status === 'skipped' ? 'line-through' : 'none',
+                              }}
+                            >
+                              {alarm.title}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                              {alarm.remind_at.replace('T', ' ').slice(5, 16)} ·{' '}
+                              {alarm.status === 'done' ? '已完成' : '已不接受'}
+                            </div>
+                          </div>
+                          <button
+                            className="btn btn-danger-soft"
+                            style={{ padding: 7 }}
+                            onClick={() => void store.deleteAlarm(alarm.id).then(refreshAll)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -738,13 +891,15 @@ export default function App() {
                 <div key={opt.dish_name} className="timeline-card">
                   <div className="row-between">
                     <span className={`scene-tag ${opt.mode === 'home' ? 'tag-grocery' : 'tag-meal'}`}>
-                      {opt.mode === 'home' ? `自己做 · ${opt.cook_minutes || 15}分钟` : '外卖优选'}
+                      {opt.mode === 'home'
+                        ? `${opt.difficulty} · 约${opt.cook_minutes}分钟`
+                        : '外卖优选'}
                     </span>
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>
                       {opt.calories} kcal · 蛋白 {opt.protein_g}g · ¥{opt.est_cost}
                     </span>
                   </div>
-                  <div style={{ fontWeight: 700, fontSize: 15, marginTop: 8 }}>{opt.dish_name}</div>
+                  <div style={{ fontWeight: 700, fontSize: 15.5, marginTop: 8 }}>{opt.dish_name}</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{opt.reason}</div>
 
                   {opt.matched_pantry && opt.matched_pantry.length > 0 && (
@@ -767,20 +922,78 @@ export default function App() {
                     </div>
                   )}
 
-                  {isOpen && opt.steps && (
+                  {isOpen && (
                     <div
                       style={{
-                        marginTop: 10,
-                        padding: 10,
-                        borderRadius: 12,
+                        marginTop: 12,
+                        padding: 12,
+                        borderRadius: 14,
                         background: 'var(--surface-soft)',
-                        fontSize: 12,
+                        fontSize: 12.5,
                         lineHeight: 1.6,
                       }}
                     >
-                      {opt.steps.map((s, idx) => (
-                        <div key={idx}>{idx + 1}. {s}</div>
-                      ))}
+                      <div style={{ fontWeight: 700, marginBottom: 6 }}>用料清单</div>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: '4px 10px',
+                          marginBottom: 10,
+                          fontSize: 12,
+                        }}
+                      >
+                        {opt.ingredients_detail.map((ing) => (
+                          <div key={ing.name} className="row-between" style={{ borderBottom: '1px dashed var(--border)', paddingBottom: 3 }}>
+                            <span>{ing.name}</span>
+                            <span style={{ color: 'var(--muted)' }}>{ing.amount}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                        {opt.mode === 'home' ? '烹饪步骤（可一键计时）' : '健康点单指南'}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {opt.rich_steps.map((st, idx) => (
+                          <div key={idx} style={{ background: 'var(--surface)', padding: '8px 10px', borderRadius: 10 }}>
+                            <div className="row-between">
+                              <strong style={{ fontSize: 12.5 }}>
+                                {idx + 1}. {st.title}
+                                {st.heat ? (
+                                  <span style={{ fontWeight: 500, color: 'var(--orange)', marginLeft: 6 }}>
+                                    [{st.heat}]
+                                  </span>
+                                ) : null}
+                              </strong>
+                              {st.timerMinutes ? (
+                                <button
+                                  className="btn btn-soft"
+                                  style={{ padding: '3px 8px', fontSize: 11, color: 'var(--orange)' }}
+                                  onClick={() => startCookTimer(st.title, st.timerMinutes!)}
+                                >
+                                  ⏱️ 计时{st.timerMinutes}m
+                                </button>
+                              ) : null}
+                            </div>
+                            <div style={{ color: 'var(--muted)', marginTop: 3, fontSize: 12 }}>{st.detail}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div
+                        style={{
+                          marginTop: 10,
+                          padding: '7px 10px',
+                          borderRadius: 10,
+                          background: 'var(--orange-soft)',
+                          color: 'var(--orange)',
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <strong>小贴士：</strong>
+                        {opt.tips}
+                      </div>
                     </div>
                   )}
 
@@ -789,7 +1002,7 @@ export default function App() {
                       className="btn btn-soft"
                       onClick={() => setExpandedRecipe(isOpen ? null : opt.dish_name)}
                     >
-                      {isOpen ? '收起做法' : '看做法'}
+                      {isOpen ? '收起菜谱' : '看详细菜谱'}
                     </button>
                     <button
                       className="btn btn-orange"
@@ -1363,11 +1576,11 @@ export default function App() {
                       {opt.calories} kcal · 蛋白 {opt.protein_g}g · 蔬菜 {opt.veggies_g}g
                       {opt.cook_minutes ? ` · 约${opt.cook_minutes}分钟` : ''}
                     </div>
-                    {isSel && opt.steps && opt.steps.length > 0 && (
+                    {isSel && (
                       <div
                         style={{
                           marginTop: 8,
-                          padding: '8px 10px',
+                          padding: '9px 10px',
                           borderRadius: 10,
                           background: 'var(--surface)',
                           fontSize: 12,
@@ -1376,11 +1589,17 @@ export default function App() {
                         }}
                       >
                         <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--orange)' }}>
-                          {opt.mode === 'home' ? '具体做法步骤：' : '外卖健康点单建议：'}
+                          用料：{opt.ingredients_detail.map((i) => `${i.name} ${i.amount}`).join(' · ')}
                         </div>
-                        {opt.steps.map((s, idx) => (
-                          <div key={idx}>{idx + 1}. {s}</div>
+                        {opt.rich_steps.map((st, idx) => (
+                          <div key={idx} style={{ marginTop: 4 }}>
+                            <strong>{idx + 1}. {st.title}</strong>
+                            {st.heat ? ` [${st.heat}]` : ''}：{st.detail}
+                          </div>
                         ))}
+                        <div style={{ marginTop: 6, color: 'var(--orange)', fontSize: 11.5 }}>
+                          小贴士：{opt.tips}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1542,6 +1761,24 @@ export default function App() {
               value={alarmTitle}
               onChange={(e) => setAlarmTitle(e.target.value)}
             />
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>优先级</div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              {(
+                [
+                  ['high', '高优先'],
+                  ['medium', '普通'],
+                  ['low', '低优先'],
+                ] as const
+              ).map(([p, label]) => (
+                <button
+                  key={p}
+                  className={`chip ${alarmPriority === p ? 'selected' : ''}`}
+                  onClick={() => setAlarmPriority(p)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>快捷时间</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
               {[
@@ -1597,6 +1834,7 @@ export default function App() {
                     .createAlarm({
                       title: alarmTitle.trim(),
                       task_type: alarmType,
+                      priority: alarmPriority,
                       remind_at: alarmTime,
                       snooze_minutes: alarmSnooze,
                       amount: parsedAmount > 0 ? parsedAmount : undefined,

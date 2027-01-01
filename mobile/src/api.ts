@@ -31,11 +31,19 @@ export interface LedgerSummary {
 
 export type TaskType = 'general' | 'grocery' | 'meal' | 'bill';
 
+export interface SubTask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
 export interface AlarmItem {
   id: number;
   title: string;
   description: string;
   task_type: TaskType;
+  priority?: 'high' | 'medium' | 'low';
+  subtasks?: SubTask[];
   remind_at: string;
   status: 'pending' | 'snoozed' | 'done' | 'skipped';
   snooze_minutes: number;
@@ -57,22 +65,9 @@ export interface PantryItem {
   days_left?: number | null;
 }
 
-export interface MealOption {
-  dish_name: string;
-  mode: 'home' | 'takeout';
-  focus: string;
-  cook_minutes?: number;
-  reason: string;
-  steps?: string[];
-  calories: number;
-  protein_g: number;
-  carbs_g: number;
-  fat_g: number;
-  veggies_g: number;
-  est_cost: number;
-  matched_pantry?: string[];
-  to_buy?: string[];
-}
+import type { RichMealOption } from './recipes';
+
+export type MealOption = RichMealOption;
 
 export interface NutritionToday {
   date: string;

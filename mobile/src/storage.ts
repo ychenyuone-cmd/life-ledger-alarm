@@ -4,13 +4,14 @@ import {
   getApiBase,
   type AlarmItem,
   type LedgerSummary,
-  type MealOption,
   type NutritionToday,
   type PantryItem,
+  type SubTask,
   type TaskType,
   type Transaction,
   type UserProfile,
 } from './api';
+import { RICH_RECIPES } from './recipes';
 
 export type AppRunMode = 'online' | 'local';
 
@@ -34,58 +35,6 @@ interface LocalStoreState {
   budgets: Record<string, number>;
   profile: Omit<UserProfile, 'targets'>;
 }
-
-const LOCAL_RECIPES: MealOption[] = [
-  {
-    dish_name: '番茄鸡蛋滑牛肉 + 清炒西兰花 + 杂粮饭',
-    mode: 'home',
-    focus: 'protein',
-    cook_minutes: 18,
-    reason: '优质动物蛋白 + 维C膳食纤维 + 低GI主食',
-    steps: [
-      '牛肉切片加生抽淀粉腌 5 分钟，番茄切块，西兰花焯水。',
-      '少油滑炒牛肉盛出，炒软番茄出汁后下蛋液与牛肉翻匀。',
-      '蒜蓉快炒西兰花出锅，搭配杂粮饭。',
-    ],
-    calories: 620,
-    protein_g: 38,
-    carbs_g: 62,
-    fat_g: 18,
-    veggies_g: 220,
-    est_cost: 22,
-  },
-  {
-    dish_name: '香煎鸡腿排 + 蒜蓉油麦菜 + 蒸南瓜',
-    mode: 'home',
-    focus: 'veggies',
-    cook_minutes: 15,
-    reason: '高蛋白低脂，搭配深色绿叶菜补足膳食纤维',
-    steps: [
-      '南瓜蒸 12 分钟，鸡排抹黑胡椒海盐。',
-      '小火煎鸡排至两面金黄，余油快炒油麦菜 40 秒。',
-    ],
-    calories: 540,
-    protein_g: 36,
-    carbs_g: 52,
-    fat_g: 15,
-    veggies_g: 250,
-    est_cost: 18,
-  },
-  {
-    dish_name: '轻食能量碗（烤鸡腿/牛排 + 双份时蔬 + 藜麦）',
-    mode: 'takeout',
-    focus: 'protein',
-    cook_minutes: 0,
-    reason: '外卖优选：酱汁分装，蛋白与蔬菜比例 1:2',
-    steps: ['点单备注：黑椒/油醋汁分装，不加沙拉酱。'],
-    calories: 580,
-    protein_g: 35,
-    carbs_g: 55,
-    fat_g: 17,
-    veggies_g: 220,
-    est_cost: 32,
-  },
-];
 
 function defaultLocalState(): LocalStoreState {
   return {
@@ -302,6 +251,8 @@ export const store = {
     title: string;
     description?: string;
     task_type: TaskType;
+    priority?: 'high' | 'medium' | 'low';
+    subtasks?: SubTask[];
     remind_at: string;
     snooze_minutes?: number;
     amount?: number;
@@ -315,6 +266,8 @@ export const store = {
       title: data.title,
       description: data.description || '',
       task_type: data.task_type,
+      priority: data.priority || (data.task_type === 'bill' ? 'high' : 'medium'),
+      subtasks: data.subtasks || [],
       remind_at: data.remind_at.replace(' ', 'T'),
       status: 'pending',
       snooze_minutes: data.snooze_minutes ?? 10,
@@ -426,10 +379,16 @@ export const store = {
 
   async updateAlarm(
     id: number,
-    patch: { title?: string; description?: string; remind_at?: string; status?: AlarmItem['status'] },
+    patch: {
+      title?: string;
+      description?: string;
+      remind_at?: string;
+      status?: AlarmItem['status'];
+      priority?: 'high' | 'medium' | 'low';
+      subtasks?: SubTask[];
+    },
   ): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) {
-      // 若连自定义后端，重新创建或保留本地调整
       await api.snoozeAlarm(id, 30);
       return;
     }
@@ -440,6 +399,18 @@ export const store = {
     if (patch.description !== undefined) alarm.description = patch.description.trim();
     if (patch.remind_at !== undefined) alarm.remind_at = patch.remind_at.replace(' ', 'T');
     if (patch.status !== undefined) alarm.status = patch.status;
+    if (patch.priority !== undefined) alarm.priority = patch.priority;
+    if (patch.subtasks !== undefined) alarm.subtasks = patch.subtasks;
+    saveLocal(db);
+  },
+
+  async toggleSubtask(alarmId: number, subtaskId: string): Promise<void> {
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === alarmId);
+    if (!alarm || !alarm.subtasks) return;
+    alarm.subtasks = alarm.subtasks.map((st) =>
+      st.id === subtaskId ? { ...st, done: !st.done } : st,
+    );
     saveLocal(db);
   },
 
@@ -510,6 +481,28 @@ export const store = {
       meal_count: todayLogs.length,
     };
     const targets = calcTargets(db.profile);
+    const pantryText = db.pantry.map((p) => p.name).join(' ');
+    const enriched = RICH_RECIPES.map((r) => {
+      const mainNames = r.ingredients_detail
+        .filter((i) => i.group === '主料')
+        .map((i) => i.name);
+      const matched_pantry = mainNames.filter((n) =>
+        db.pantry.some((p) => n.includes(p.name) || p.name.includes(n)),
+      );
+      const to_buy = mainNames.filter((n) => !matched_pantry.includes(n));
+      return { ...r, matched_pantry, to_buy };
+    });
+    const hour = new Date().getHours();
+    const meal_slot = hour < 10 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '加餐' : '晚餐';
+    const pRatio = totals.protein_g / Math.max(1, targets.protein_g);
+    const vRatio = totals.veggies_g / Math.max(1, targets.veggies_g);
+    const advice =
+      pRatio < vRatio && pRatio < 0.7
+        ? '今日优质蛋白偏低，建议本餐优先补充牛肉/鸡排/鲜虾/鸡蛋。'
+        : vRatio < 0.7
+          ? '今日膳食纤维不足，建议搭配至少 200g 西兰花/油麦菜/菜心。'
+          : `今日营养结构均衡，${pantryText ? '已优先结合你的冰箱库存推荐！' : '注意少油少盐即可。'}`;
+
     return {
       date: today,
       totals,
@@ -517,11 +510,11 @@ export const store = {
       logs: todayLogs,
       pantry_count: db.pantry.length,
       recommendations: {
-        meal_slot: '正餐',
-        advice: '本地离线营养模式：建议每餐保证优质蛋白与 200g 深色蔬菜。',
+        meal_slot,
+        advice,
         calories_remaining: Math.max(0, targets.calories - totals.calories),
-        home_options: LOCAL_RECIPES.filter((r) => r.mode === 'home'),
-        takeout_options: LOCAL_RECIPES.filter((r) => r.mode === 'takeout'),
+        home_options: enriched.filter((r) => r.mode === 'home'),
+        takeout_options: enriched.filter((r) => r.mode === 'takeout'),
       },
     };
   },
@@ -668,10 +661,32 @@ export const store = {
       if (useTomorrow) baseDate.setDate(baseDate.getDate() + 1);
       const picked = useTomorrow ? template : upcomingToday;
 
+      // 为特产代销和复盘等关键日程附带可勾选子任务清单
       for (const [h, m, title, description, task_type, tx_type, category] of picked) {
         const t = new Date(baseDate);
         t.setHours(h, m, 0, 0);
-        await this.createAlarm({ title, description, task_type, remind_at: toIso(t), tx_type, category });
+        const subtasks: SubTask[] = title.includes('核对订单发厂家')
+          ? [
+              { id: 'st1', title: '导出今日客户订单与收货地址', done: false },
+              { id: 'st2', title: '发给厂家对接人确认一件代发', done: false },
+              { id: 'st3', title: '回填快递单号并记入代销利润', done: false },
+            ]
+          : title.includes('跑单收工')
+            ? [
+                { id: 'st1', title: '核对本时段跑单总流水', done: false },
+                { id: 'st2', title: '记入账本并检查电瓶/油量', done: false },
+              ]
+            : [];
+        await this.createAlarm({
+          title,
+          description,
+          task_type,
+          priority: task_type === 'bill' ? 'high' : 'medium',
+          subtasks,
+          remind_at: toIso(t),
+          tx_type,
+          category,
+        });
       }
       return {
         action: 'plan_day',
