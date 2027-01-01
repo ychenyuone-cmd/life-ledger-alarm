@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.11';
+const APP_VERSION = 'v0.9.12';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -2505,8 +2505,26 @@ export default function App() {
         const handleSnoozeChoice = (mins: number) => {
           stopRingtone();
           const id = ringingAlarm.id;
+          // 立即先将该 ID 加入临时屏蔽并清零提前量，防止异步保存前 checkDue 瞬间再次拉起响铃
+          setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+          setAlarms((prev) =>
+            prev.map((a) =>
+              a.id === id
+                ? {
+                    ...a,
+                    status: 'snoozed',
+                    lead_minutes: 0,
+                    remind_at: new Date(Date.now() + mins * 60000 - new Date().getTimezoneOffset() * 60000)
+                      .toISOString()
+                      .slice(0, 19),
+                  }
+                : a,
+            ),
+          );
           setRingingAlarm(null);
           void store.snoozeAlarm(id, mins).then((res) => {
+            // 新时间已是 mins 分钟后，允许到点后再次响铃
+            setDismissedIds((prev) => prev.filter((x) => x !== id));
             showToast(
               res.shiftedCount > 0
                 ? `${isWakeUp ? '已延迟起床' : '已延迟'} ${mins} 分钟，并自动顺延了冲突的下一项`

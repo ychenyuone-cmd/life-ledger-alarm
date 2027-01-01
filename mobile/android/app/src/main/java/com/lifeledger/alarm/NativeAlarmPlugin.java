@@ -42,9 +42,7 @@ public class NativeAlarmPlugin extends Plugin {
     public void stopActiveAlarm(PluginCall call) {
         try {
             Context ctx = getContext();
-            Intent stopIntent = new Intent(ctx, AlarmSoundService.class);
-            stopIntent.setAction("STOP_ALARM");
-            ctx.startService(stopIntent);
+            AlarmSoundService.forceStop(ctx);
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancelAll();

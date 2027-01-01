@@ -252,12 +252,7 @@ public class AlarmRingingActivity extends Activity {
     }
 
     private void stopAlarm() {
-        try {
-            Intent stopIntent = new Intent(this, AlarmSoundService.class);
-            stopIntent.setAction("STOP_ALARM");
-            startService(stopIntent);
-        } catch (Throwable ignored) {
-        }
+        AlarmSoundService.forceStop(this);
 
         try {
             android.app.NotificationManager nm =

@@ -23,13 +23,43 @@ import android.os.Vibrator;
 public class AlarmSoundService extends Service {
 
     private static final String CH_ID = "lifeledger_alarm_service";
-    private MediaPlayer mediaPlayer;
-    private Vibrator vibrator;
+    private static MediaPlayer mediaPlayer;
+    private static Vibrator vibrator;
+
+    public static synchronized void forceStop(Context ctx) {
+        stopSoundAndVibrateStatic();
+        try {
+            ctx.stopService(new Intent(ctx, AlarmSoundService.class));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static synchronized void stopSoundAndVibrateStatic() {
+        if (mediaPlayer != null) {
+            try {
+                if (mediaPlayer.isPlaying()) {
+                    mediaPlayer.stop();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                mediaPlayer.release();
+            } catch (Throwable ignored) {
+            }
+            mediaPlayer = null;
+        }
+        if (vibrator != null) {
+            try {
+                vibrator.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "STOP_ALARM".equals(intent.getAction())) {
-            stopSoundAndVibrate();
+            stopSoundAndVibrateStatic();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
             } else {
@@ -132,17 +162,7 @@ public class AlarmSoundService extends Service {
     }
 
     private void stopSoundAndVibrate() {
-        if (mediaPlayer != null) {
-            try {
-                mediaPlayer.stop();
-                mediaPlayer.release();
-            } catch (Exception ignored) {
-            }
-            mediaPlayer = null;
-        }
-        if (vibrator != null) {
-            vibrator.cancel();
-        }
+        stopSoundAndVibrateStatic();
     }
 
     @Override

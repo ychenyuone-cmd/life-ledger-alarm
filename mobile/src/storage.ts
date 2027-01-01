@@ -432,6 +432,7 @@ export const store = {
 
     alarm.status = 'snoozed';
     alarm.remind_count += 1;
+    alarm.lead_minutes = 0; // 延迟小睡期间不再减去提前量，确保严格在 delay 分钟后再响
     alarm.remind_at = toIso(newStartMs);
     alarm.end_at = toIso(newEndMs);
 

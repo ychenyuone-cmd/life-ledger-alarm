@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.11",
-  "apkVersion": "1.9.4",
+  "webVersion": "v0.9.12",
+  "apkVersion": "1.9.5",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v0.9.11：食材采购按保鲜期智能拆分为「超市统采(耐放≥7天/调料)」与「零星日常采购(短保1~4天)」"
+  "notes": "修复 1.9.5/v0.9.12：彻底修复点延迟10分钟后因lead_minutes未清零及异步刷新导致的重复响铃，原生服务升级0ms强停"
 }
