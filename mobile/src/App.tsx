@@ -78,7 +78,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.7';
+const APP_VERSION = 'v2.1.8';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -1015,7 +1015,7 @@ export default function App() {
 
       {permStatus &&
       (!permStatus.notifications ||
-        !permStatus.fullScreenIntent ||
+        (!permStatus.fullScreenIntent && !permStatus.overlay) ||
         !permStatus.exactAlarm ||
         !permStatus.batteryOptimization) &&
       tab === 'timeline' ? (
@@ -1036,7 +1036,7 @@ export default function App() {
             {
               [
                 !permStatus.notifications && '通知',
-                !permStatus.fullScreenIntent && '锁屏全屏',
+                !permStatus.fullScreenIntent && !permStatus.overlay && '锁屏弹屏/悬浮窗',
                 !permStatus.exactAlarm && '精确闹钟',
                 !permStatus.batteryOptimization && '后台保活',
               ]
@@ -2667,8 +2667,11 @@ export default function App() {
                 {
                   key: 'fullScreenIntent' as AlarmPermissionKey,
                   title: '锁屏全屏弹屏权限',
-                  desc: '锁屏时像系统闹钟一样直接弹出全屏界面',
-                  required: true,
+                  desc:
+                    permStatus?.overlay && !permStatus?.fullScreenIntent
+                      ? 'Android 14 升级后可能回收此项，当前已由「悬浮窗权限」自动代偿锁屏弹屏'
+                      : '锁屏时像系统闹钟一样直接弹出全屏界面',
+                  required: !permStatus?.overlay,
                 },
                 {
                   key: 'exactAlarm' as AlarmPermissionKey,

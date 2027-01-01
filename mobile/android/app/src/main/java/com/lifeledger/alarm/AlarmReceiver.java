@@ -56,9 +56,21 @@ public class AlarmReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        // 若已授予悬浮窗权限，亮屏时也直接弹出全屏响铃界面（模拟系统原生闹钟抢屏）
+        // 若已授予悬浮窗权限，先唤醒屏幕再直接弹出全屏响铃界面（在 Android 14+ 上可完美替代被系统回收的 FullScreenIntent）
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(context)) {
+                try {
+                    android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        @SuppressWarnings("deprecation")
+                        android.os.PowerManager.WakeLock wl = pm.newWakeLock(
+                                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                                "lifeledger:receiver_wake"
+                        );
+                        wl.acquire(4000L);
+                    }
+                } catch (Throwable ignored) {
+                }
                 context.startActivity(ringIntent);
             }
         } catch (Throwable ignored) {

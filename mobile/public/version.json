@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.1.7",
-  "apkVersion": "2.1.7",
+  "webVersion": "v2.1.8",
+  "apkVersion": "2.1.8",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.1.7 修复保险箱同步漏掉历史设置、未知应用安装权限未引导、运行模式默认值与同步遗漏等 4 项潜在 Bug。"
+  "releaseNotes": "v2.1.8 新增闹钟广播先 WakeLock 亮屏再悬浮窗弹起锁屏全屏界面，解决 Android 14 / 三星系统升级后回收全屏意图权限导致的锁屏弹屏失效。"
 }
