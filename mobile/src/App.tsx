@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.5.3';
+const APP_VERSION = 'v0.5.4';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -128,6 +128,9 @@ export default function App() {
   const [alarmLead, setAlarmLead] = useState(0);
   const [alarmAmount, setAlarmAmount] = useState('');
 
+  // 上一任务结果填写状态（下一日程开始时承接）
+  const [prevResultAmount, setPrevResultAmount] = useState('');
+  const [prevResultNote, setPrevResultNote] = useState('');
   // 烹饪/专注倒计时器状态
   const [timerLabel, setTimerLabel] = useState('');
   const [timerSeconds, setTimerSeconds] = useState(0);
@@ -421,6 +424,40 @@ export default function App() {
       finishedAlarms: filtered.filter((a) => a.status === 'done' || a.status === 'skipped'),
     };
   }, [alarms, timelineFilter]);
+
+  // 找出时间排在当前最前、且已经开始过但还没填结果的上一项任务
+  const previousUnfilledAlarm = useMemo(() => {
+    const nowMs = Date.now();
+    const pendingSorted = alarms
+      .filter((a) => a.status === 'pending' || a.status === 'snoozed')
+      .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+    if (pendingSorted.length === 0) return null;
+    const first = pendingSorted[0];
+    if (ringingAlarm && first.id !== ringingAlarm.id && new Date(first.remind_at).getTime() <= nowMs) {
+      return first;
+    }
+    if (
+      pendingSorted.length >= 2 &&
+      new Date(pendingSorted[0].remind_at).getTime() <= nowMs &&
+      new Date(pendingSorted[1].remind_at).getTime() <= nowMs
+    ) {
+      return first;
+    }
+    return null;
+  }, [alarms, ringingAlarm]);
+
+  const handleSavePrevResult = async (prevAlarm: AlarmItem) => {
+    const amt = Number(prevResultAmount);
+    await store.completeAlarm(prevAlarm.id, {
+      amount: amt > 0 ? amt : undefined,
+      category: prevAlarm.category || (prevAlarm.tx_type === 'income' ? '跑单收入' : '日常'),
+      note: prevResultNote.trim() || `${prevAlarm.title} 结果已填`,
+    });
+    setPrevResultAmount('');
+    setPrevResultNote('');
+    showToast(`已记录「${prevAlarm.title}」结果`);
+    await refreshAll();
+  };
   const budgetPct = useMemo(() => {
     if (!summary?.budget_limit || summary.budget_limit <= 0) return 0;
     return Math.min(100, Math.round((summary.total_expense / summary.budget_limit) * 100));
@@ -562,6 +599,47 @@ export default function App() {
               {dailyBrief.insights.map((line, i) => (
                 <div key={i}>• {line}</div>
               ))}
+            </div>
+          )}
+
+          {previousUnfilledAlarm && (
+            <div
+              className="timeline-card"
+              style={{
+                marginBottom: 12,
+                background: 'var(--primary-soft)',
+                borderColor: 'rgba(37, 99, 235, 0.3)',
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>
+                上一日程待填结果：{previousUnfilledAlarm.title}
+              </div>
+              <div className="row-between" style={{ marginTop: 8 }}>
+                <input
+                  className="input"
+                  style={{ marginTop: 0, width: 120 }}
+                  type="number"
+                  placeholder="金额(可选)"
+                  value={prevResultAmount}
+                  onChange={(e) => setPrevResultAmount(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ marginTop: 0, flex: 1 }}
+                  placeholder="填写上一任务结果…"
+                  value={prevResultNote}
+                  onChange={(e) => setPrevResultNote(e.target.value)}
+                />
+              </div>
+              <div className="btn-row">
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1, padding: '8px 10px' }}
+                  onClick={() => void handleSavePrevResult(previousUnfilledAlarm)}
+                >
+                  提交上一项结果
+                </button>
+              </div>
             </div>
           )}
 
@@ -1476,21 +1554,66 @@ export default function App() {
         </button>
       </nav>
 
-      {/* 到点全屏强提醒弹窗 */}
+      {/* 到点开始提示全屏弹窗（带：先填上一任务结果） */}
       {ringingAlarm && (
         <div className="alarm-ring-overlay">
-          <BellRing size={56} color="#dc2626" />
-          <h2 style={{ margin: '16px 0 8px', fontSize: 24 }}>{ringingAlarm.title}</h2>
-          <p style={{ color: 'var(--muted)', margin: '0 0 24px', fontSize: 14 }}>
-            {ringingAlarm.description || '时间已到，请确认是否已完成'}
+          <BellRing size={52} color="#dc2626" />
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginTop: 10 }}>
+            新日程开始提示
+          </div>
+          <h2 style={{ margin: '6px 0 8px', fontSize: 23 }}>{ringingAlarm.title}</h2>
+          <p style={{ color: 'var(--muted)', margin: '0 0 18px', fontSize: 13.5 }}>
+            {ringingAlarm.description || '到点开始啦！'}
           </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', maxWidth: 310 }}>
+
+          {previousUnfilledAlarm && (
+            <div
+              className="timeline-card"
+              style={{
+                width: '100%',
+                maxWidth: 330,
+                marginBottom: 16,
+                textAlign: 'left',
+                borderColor: 'var(--primary)',
+              }}
+            >
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--primary)' }}>
+                顺手填一下上一任务结果：{previousUnfilledAlarm.title}
+              </div>
+              <div className="row-between" style={{ marginTop: 8 }}>
+                <input
+                  className="input"
+                  style={{ marginTop: 0, width: 105 }}
+                  type="number"
+                  placeholder="赚/花多少"
+                  value={prevResultAmount}
+                  onChange={(e) => setPrevResultAmount(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ marginTop: 0, flex: 1 }}
+                  placeholder="结果备注…"
+                  value={prevResultNote}
+                  onChange={(e) => setPrevResultNote(e.target.value)}
+                />
+              </div>
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', marginTop: 8, padding: 9 }}
+                onClick={() => void handleSavePrevResult(previousUnfilledAlarm)}
+              >
+                保存上一项结果并开始本项
+              </button>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 310 }}>
             <button
               className="btn btn-green"
-              style={{ padding: 14, fontSize: 16 }}
+              style={{ padding: 13, fontSize: 15.5 }}
               onClick={() => openSmartComplete(ringingAlarm)}
             >
-              <CheckCircle2 size={18} /> 我已完成
+              <CheckCircle2 size={18} /> 开始 / 立即执行本项
             </button>
             <button
               className="btn btn-orange"
