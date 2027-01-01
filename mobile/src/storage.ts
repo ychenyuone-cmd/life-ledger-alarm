@@ -8,6 +8,7 @@ import {
 import {
   api,
   getApiBase,
+  setApiBase,
   type AlarmItem,
   type LedgerSummary,
   type NutritionToday,
@@ -35,6 +36,15 @@ export interface DailyBrief {
 
 const MODE_KEY = 'lifeledger_run_mode';
 const LOCAL_DB_KEY = 'lifeledger_local_store_v1';
+const DARK_KEY = 'lifeledger_dark';
+const PIN_KEY = 'lifeledger_pin_code';
+
+export interface AppSettingsSnapshot {
+  runMode?: AppRunMode;
+  apiBase?: string;
+  dark?: boolean;
+  pinCode?: string;
+}
 
 interface LocalStoreState {
   nextId: number;
@@ -46,6 +56,7 @@ interface LocalStoreState {
   mealLogs: NutritionToday['logs'];
   budgets: Record<string, number>;
   profile: Omit<UserProfile, 'targets'>;
+  appSettings?: AppSettingsSnapshot;
 }
 
 function defaultLocalState(): LocalStoreState {
@@ -136,14 +147,54 @@ function scheduleWebDavAutoUpload(json: string): void {
   }, 3000);
 }
 
+function readAppSettingsSnapshot(): AppSettingsSnapshot {
+  return {
+    runMode: getRunMode(),
+    apiBase: getApiBase(),
+    dark: localStorage.getItem(DARK_KEY) === '1',
+    pinCode: localStorage.getItem(PIN_KEY) || '',
+  };
+}
+
+function applyAppSettingsSnapshot(settings?: AppSettingsSnapshot): void {
+  if (!settings) return;
+  if (settings.runMode === 'local' || settings.runMode === 'online') {
+    localStorage.setItem(MODE_KEY, settings.runMode);
+  }
+  if (typeof settings.apiBase === 'string') {
+    setApiBase(settings.apiBase);
+  }
+  if (typeof settings.dark === 'boolean') {
+    localStorage.setItem(DARK_KEY, settings.dark ? '1' : '0');
+  }
+  if (typeof settings.pinCode === 'string') {
+    if (settings.pinCode) localStorage.setItem(PIN_KEY, settings.pinCode);
+    else localStorage.removeItem(PIN_KEY);
+  }
+}
+
 function saveLocal(state: LocalStoreState): void {
   try {
-    const json = JSON.stringify(state);
+    const withSettings: LocalStoreState = {
+      ...state,
+      appSettings: readAppSettingsSnapshot(),
+    };
+    const json = JSON.stringify(withSettings);
     localStorage.setItem(LOCAL_DB_KEY, json);
     saveNativeVaultBackup(json);
     scheduleWebDavAutoUpload(json);
   } catch {
     // 忽略浏览器存储配额异常，防止白屏
+  }
+}
+
+/** 仅设置项变化时（深色模式、隐私锁、运行模式、后端地址）同步写入原生保险箱与云端。 */
+export function syncSettingsSnapshot(): void {
+  try {
+    const current = loadLocal();
+    saveLocal(current);
+  } catch {
+    // 忽略异常
   }
 }
 
@@ -194,7 +245,14 @@ export function setRunMode(mode: AppRunMode): void {
 }
 
 export function exportLocalBackup(): string {
-  return JSON.stringify(loadLocal(), null, 2);
+  return JSON.stringify(
+    {
+      ...loadLocal(),
+      appSettings: readAppSettingsSnapshot(),
+    },
+    null,
+    2,
+  );
 }
 
 export async function restoreFromNativeVaultIfEmpty(): Promise<boolean> {
@@ -254,6 +312,9 @@ export function importLocalBackup(rawJson: string): { ok: boolean; message: stri
       budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
       profile: parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : base.profile,
     };
+    if (parsed.appSettings && typeof parsed.appSettings === 'object') {
+      applyAppSettingsSnapshot(parsed.appSettings);
+    }
     saveLocal(merged);
     return {
       ok: true,

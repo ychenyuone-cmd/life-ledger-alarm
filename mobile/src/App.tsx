@@ -39,6 +39,7 @@ import {
   restoreFromNativeVaultIfEmpty,
   setRunMode,
   store,
+  syncSettingsSnapshot,
   type AppRunMode,
   type DailyBrief,
 } from './storage';
@@ -77,7 +78,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.1.4';
+const APP_VERSION = 'v2.1.5';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -112,7 +113,7 @@ export default function App() {
     Number(localStorage.getItem('lifeledger_default_snooze') || 10),
   );
   const [runMode, setRunModeState] = useState<AppRunMode>(getRunMode());
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState<boolean>(() => localStorage.getItem('lifeledger_dark') === '1');
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [alarms, setAlarms] = useState<AlarmItem[]>([]);
@@ -329,8 +330,15 @@ export default function App() {
     }
   }, [tab, refreshPermissions]);
 
+  const darkMountedRef = useRef(false);
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    if (!darkMountedRef.current) {
+      darkMountedRef.current = true;
+      return;
+    }
+    localStorage.setItem('lifeledger_dark', dark ? '1' : '0');
+    syncSettingsSnapshot();
   }, [dark]);
 
   const showToast = (msg: string) => {
@@ -477,7 +485,13 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      await restoreFromNativeVaultIfEmpty();
+      const restored = await restoreFromNativeVaultIfEmpty();
+      if (restored) {
+        setDark(localStorage.getItem('lifeledger_dark') === '1');
+        setPinCode(localStorage.getItem('lifeledger_pin_code') || '');
+        setRunModeState(getRunMode());
+        setServerInput(getApiBase());
+      }
       const [sumData, txData, alarmData, nutData, pantryData, profData, briefData] = await Promise.all([
         store.getSummary(currentMonth),
         store.listTransactions(currentMonth),
@@ -3135,12 +3149,14 @@ export default function App() {
                   if (pinCode) {
                     localStorage.removeItem('lifeledger_pin_code');
                     setPinCode('');
+                    syncSettingsSnapshot();
                     showToast('已关闭应用隐私锁');
                   } else {
                     const p = window.prompt('请设置 4 位数字隐私密码：');
                     if (p && /^\d{4}$/.test(p)) {
                       localStorage.setItem('lifeledger_pin_code', p);
                       setPinCode(p);
+                      syncSettingsSnapshot();
                       showToast('已开启 4 位隐私锁，下次打开需验证密码');
                     } else if (p !== null) {
                       showToast('请输入 4 位纯数字密码');

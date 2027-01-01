@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.1.4",
-  "apkVersion": "2.1.4",
+  "webVersion": "v2.1.5",
+  "apkVersion": "2.1.5",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.1.4 修复设置页检查更新与下载按钮：改用原生 Intent 调起浏览器与 App 内下载自动拉起系统覆盖安装，修复版本检查 404 问题。"
+  "releaseNotes": "v2.1.5 将深色模式、4位隐私锁、运行模式与后端配置全部纳入原生保险箱与坚果云备份，升级或重装后历史设置同步完整保留。"
 }
