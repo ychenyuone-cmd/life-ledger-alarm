@@ -33,6 +33,7 @@ import {
   type UserProfile,
 } from './api';
 import {
+  analyzeRecipeUrl,
   applyAiProposal,
   exportLocalBackup,
   getRunMode,
@@ -51,6 +52,7 @@ import {
   type DailyBrief,
   type LearnedRule,
 } from './storage';
+import { COMMON_FOOD_NUTRITION, estimateNutritionFromIngredients } from './recipes';
 import {
   addApkDownloadProgressListener,
   callLlmAgent,
@@ -93,7 +95,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.4.1';
+const APP_VERSION = 'v2.5.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -308,6 +310,19 @@ export default function App() {
   const [aiThinking, setAiThinking] = useState(false);
   const [showAgentChat, setShowAgentChat] = useState(false);
   const [agentInput, setAgentInput] = useState('');
+  const [showMealBuilder, setShowMealBuilder] = useState(false);
+  const [builderFoods, setBuilderFoods] = useState<Array<{ name: string; grams: number }>>([
+    { name: '米饭', grams: 200 },
+    { name: '羊腿肉', grams: 150 },
+    { name: '大白菜', grams: 200 },
+  ]);
+  const [showAddRecipe, setShowAddRecipe] = useState(false);
+  const [recipeUrlInput, setRecipeUrlInput] = useState('');
+  const [recipeImportBusy, setRecipeImportBusy] = useState(false);
+  const [newRecipeName, setNewRecipeName] = useState('');
+  const [newRecipeIngText, setNewRecipeIngText] = useState('羊腿肉 150\n土豆 150\n大葱 30');
+  const [newRecipeStepsText, setNewRecipeStepsText] = useState('1. 食材洗净切块焯水\n2. 少油翻炒加开水炖煮20分钟即可');
+  const [newRecipeMinutes, setNewRecipeMinutes] = useState('20');
   const [agentMessages, setAgentMessages] = useState<
     Array<{ id: string; role: 'user' | 'assistant' | 'system'; text: string; source?: 'deepseek' | 'local'; time: string }>
   >(() => {
@@ -1482,7 +1497,22 @@ export default function App() {
             <span className="section-title">
               <CalendarClock size={18} color="var(--primary)" /> 生活时间轴
             </span>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {(new Date().getHours() >= 21 || timelineFilter === 'tomorrow') && (
+                <button
+                  className="btn btn-green"
+                  style={{ fontSize: 12, padding: '6px 10px' }}
+                  onClick={() =>
+                    void store.planTomorrowAlarms().then((r) => {
+                      setTimelineFilter('tomorrow');
+                      showToast(r.message);
+                      void refreshAll();
+                    })
+                  }
+                >
+                  🌙 一键明日日程
+                </button>
+              )}
               <button
                 className="btn btn-primary"
                 style={{ fontSize: 12, padding: '6px 11px' }}
@@ -1887,6 +1917,22 @@ export default function App() {
               onClick={() => setHealthSubTab('fridge')}
             >
               🧊 我的冰箱 ({pantry.length})
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <button
+              className="btn btn-primary"
+              style={{ flex: 1, fontSize: 12, padding: '8px 10px' }}
+              onClick={() => setShowMealBuilder(true)}
+            >
+              🍱 自由搭餐估算营养
+            </button>
+            <button
+              className="btn btn-soft"
+              style={{ flex: 1, fontSize: 12, padding: '8px 10px' }}
+              onClick={() => setShowAddRecipe(true)}
+            >
+              ➕ 新增菜谱 / 豆果导入
             </button>
           </div>
 
@@ -6011,6 +6057,306 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* 自由搭餐 & 营养预估弹窗 */}
+      {showMealBuilder && (() => {
+        const est = estimateNutritionFromIngredients(builderFoods);
+        const remCal = Math.max(0, (nutrition?.targets.calories ?? 2000) - (nutrition?.totals.calories ?? 0));
+        return (
+          <div className="modal-backdrop" onClick={() => setShowMealBuilder(false)}>
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '84vh', overflowY: 'auto' }}>
+              <div className="sheet-handle" />
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <h3 style={{ margin: 0 }}>🍱 自由搭餐估算营养</h3>
+                <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>今日剩 {remCal} kcal</span>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(5, 1fr)',
+                  gap: 6,
+                  background: 'var(--primary-soft)',
+                  borderRadius: 12,
+                  padding: '10px 6px',
+                  textAlign: 'center',
+                  marginBottom: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>热量</div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--primary)' }}>{est.calories}</strong>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>蛋白g</div>
+                  <strong style={{ fontSize: 13.5 }}>{est.protein_g}</strong>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>碳水g</div>
+                  <strong style={{ fontSize: 13.5 }}>{est.carbs_g}</strong>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>脂肪g</div>
+                  <strong style={{ fontSize: 13.5 }}>{est.fat_g}</strong>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>蔬菜g</div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--green)' }}>{est.veggies_g}</strong>
+                </div>
+              </div>
+
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>点选常见食物加入搭配</div>
+              <div className="chip-group" style={{ marginTop: 0, marginBottom: 10 }}>
+                {COMMON_FOOD_NUTRITION.map((f) => {
+                  const picked = builderFoods.some((b) => b.name === f.name);
+                  return (
+                    <button
+                      key={f.name}
+                      className={`chip ${picked ? 'selected' : ''}`}
+                      style={{ fontSize: 11, padding: '4px 9px' }}
+                      onClick={() => {
+                        if (picked) {
+                          setBuilderFoods((prev) => prev.filter((x) => x.name !== f.name));
+                        } else {
+                          setBuilderFoods((prev) => [...prev, { name: f.name, grams: f.defaultGrams }]);
+                        }
+                      }}
+                    >
+                      {f.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                {builderFoods.map((item, idx) => (
+                  <div key={item.name} className="row-between" style={{ background: 'var(--surface-soft)', borderRadius: 10, padding: '6px 10px' }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{item.name}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        className="btn btn-soft"
+                        style={{ padding: '2px 8px', fontSize: 12 }}
+                        onClick={() => {
+                          const next = [...builderFoods];
+                          next[idx] = { ...item, grams: Math.max(10, item.grams - 50) };
+                          setBuilderFoods(next);
+                        }}
+                      >
+                        -50g
+                      </button>
+                      <strong style={{ fontSize: 12.5, minWidth: 46, textAlign: 'center' }}>{item.grams}g</strong>
+                      <button
+                        className="btn btn-soft"
+                        style={{ padding: '2px 8px', fontSize: 12 }}
+                        onClick={() => {
+                          const next = [...builderFoods];
+                          next[idx] = { ...item, grams: item.grams + 50 };
+                          setBuilderFoods(next);
+                        }}
+                      >
+                        +50g
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="btn-row">
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={async () => {
+                    if (builderFoods.length === 0) return;
+                    const dishName = builderFoods.map((b) => `${b.name}${b.grams}g`).join('+');
+                    await store.logMeal({
+                      meal_slot: nutrition?.recommendations.meal_slot || '正餐',
+                      mode: 'home',
+                      dish_name: dishName,
+                      calories: est.calories,
+                      protein_g: est.protein_g,
+                      carbs_g: est.carbs_g,
+                      fat_g: est.fat_g,
+                      veggies_g: est.veggies_g,
+                      cost: 0,
+                    });
+                    setShowMealBuilder(false);
+                    showToast(`已记录搭餐饮食（${est.calories} kcal）`);
+                    await refreshAll();
+                  }}
+                >
+                  记入今日饮食
+                </button>
+                <button
+                  className="btn btn-soft"
+                  onClick={() => {
+                    const dishName = builderFoods.map((b) => b.name).join('配') || '自定义搭配';
+                    store.addCustomRecipe({
+                      dish_name: dishName,
+                      mode: 'home',
+                      focus: 'balanced',
+                      difficulty: '自配菜单',
+                      cook_minutes: 15,
+                      cookware: ['炒锅'],
+                      reason: '个人自由搭配高营养组合',
+                      tips: '可随时在我的冰箱/菜谱中一键选用',
+                      ingredients_detail: builderFoods.map((b) => ({
+                        name: b.name,
+                        amount: `${b.grams}g`,
+                        group: '主料' as const,
+                      })),
+                      rich_steps: [{ title: '制作', detail: '按搭配克数备菜烹制即可' }],
+                      calories: est.calories,
+                      protein_g: est.protein_g,
+                      carbs_g: est.carbs_g,
+                      fat_g: est.fat_g,
+                      veggies_g: est.veggies_g,
+                      est_cost: 15,
+                      isCustom: true,
+                    });
+                    setShowMealBuilder(false);
+                    showToast(`已保存为自定义菜单「${dishName}」`);
+                    void refreshAll();
+                  }}
+                >
+                  存为菜单
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 豆果式新增菜谱 & 链接导入弹窗 */}
+      {showAddRecipe && (() => {
+        const parsedLines = newRecipeIngText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const m = line.match(/^([^\d\s]+)\s*(\d+(?:\.\d+)?)/);
+            return m ? { name: m[1], grams: Number(m[2]), raw: line } : { name: line, grams: 100, raw: line };
+          });
+        const est = estimateNutritionFromIngredients(parsedLines);
+        return (
+          <div className="modal-backdrop" onClick={() => setShowAddRecipe(false)}>
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+              <div className="sheet-handle" />
+              <h3 style={{ marginTop: 0, marginBottom: 8 }}>➕ 新增菜谱 / 豆果链接分析</h3>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                <input
+                  className="input"
+                  style={{ marginTop: 0, flex: 1, fontSize: 12 }}
+                  placeholder="粘贴豆果美食或菜谱网页链接 (https://...)"
+                  value={recipeUrlInput}
+                  onChange={(e) => setRecipeUrlInput(e.target.value)}
+                />
+                <button
+                  className="btn btn-primary"
+                  style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+                  disabled={recipeImportBusy}
+                  onClick={async () => {
+                    if (!recipeUrlInput.trim()) return;
+                    setRecipeImportBusy(true);
+                    const res = await analyzeRecipeUrl(recipeUrlInput.trim());
+                    setRecipeImportBusy(false);
+                    if (res.ok && res.recipe) {
+                      setNewRecipeName(res.recipe.dish_name);
+                      setNewRecipeMinutes(String(res.recipe.cook_minutes || 20));
+                      setNewRecipeIngText(
+                        res.recipe.ingredients_detail
+                          .filter((i) => i.group === '主料')
+                          .map((i) => `${i.name} ${i.amount.replace(/[^\d.]/g, '') || '100'}`)
+                          .join('\n'),
+                      );
+                      setNewRecipeStepsText(
+                        res.recipe.rich_steps.map((s, i) => `${i + 1}. ${s.detail}`).join('\n'),
+                      );
+                    }
+                    showToast(res.message);
+                  }}
+                >
+                  {recipeImportBusy ? '分析中…' : '分析链接'}
+                </button>
+              </div>
+
+              <input
+                className="input"
+                placeholder="菜名（例如：西红柿牛腩）"
+                value={newRecipeName}
+                onChange={(e) => setNewRecipeName(e.target.value)}
+              />
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 8, marginBottom: 4 }}>
+                食材与克数（每行一个，如 <code>羊腿肉 150</code>），预估：<strong>{est.calories} kcal</strong> · 蛋白 {est.protein_g}g · 蔬菜 {est.veggies_g}g
+              </div>
+              <textarea
+                className="input"
+                rows={4}
+                style={{ marginTop: 0, fontFamily: 'inherit' }}
+                value={newRecipeIngText}
+                onChange={(e) => setNewRecipeIngText(e.target.value)}
+              />
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 8, marginBottom: 4 }}>
+                分步做法（每行一步）
+              </div>
+              <textarea
+                className="input"
+                rows={3}
+                style={{ marginTop: 0, fontFamily: 'inherit' }}
+                value={newRecipeStepsText}
+                onChange={(e) => setNewRecipeStepsText(e.target.value)}
+              />
+              <div className="btn-row" style={{ marginTop: 10 }}>
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    if (!newRecipeName.trim()) {
+                      showToast('请先填写菜名');
+                      return;
+                    }
+                    const steps = newRecipeStepsText
+                      .split('\n')
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .map((detail, i) => ({ title: `步骤 ${i + 1}`, detail: detail.replace(/^\d+[.、\s]+/, '') }));
+                    store.addCustomRecipe({
+                      dish_name: newRecipeName.trim(),
+                      mode: 'home',
+                      focus: 'balanced',
+                      difficulty: '我的菜单',
+                      cook_minutes: Number(newRecipeMinutes) || 20,
+                      cookware: ['炒锅'],
+                      reason: '自定义/链接导入菜谱，已参与冰箱与营养匹配',
+                      tips: '支持在自由搭餐或选菜做饭时随时调用',
+                      ingredients_detail: parsedLines.map((p) => ({
+                        name: p.name,
+                        amount: `${p.grams}g`,
+                        group: '主料' as const,
+                      })),
+                      rich_steps: steps.length > 0 ? steps : [{ title: '制作', detail: '按配料下锅烹制即可' }],
+                      calories: est.calories,
+                      protein_g: est.protein_g,
+                      carbs_g: est.carbs_g,
+                      fat_g: est.fat_g,
+                      veggies_g: est.veggies_g,
+                      est_cost: 16,
+                      isCustom: true,
+                    });
+                    setShowAddRecipe(false);
+                    setNewRecipeName('');
+                    setRecipeUrlInput('');
+                    showToast('已保存到我的菜单并参与推荐！');
+                    void refreshAll();
+                  }}
+                >
+                  保存到我的菜单
+                </button>
+                <button className="btn btn-soft" onClick={() => setShowAddRecipe(false)}>
+                  取消
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
         </>
       )}
     </div>

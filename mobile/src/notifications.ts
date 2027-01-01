@@ -81,6 +81,7 @@ interface NativeAlarmPluginInterface {
     listenerFunc: (data: { percent: number; downloadedBytes: number; totalBytes: number; status: 'downloading' | 'done' | 'failed' }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
   getLlmConfig?(): Promise<{ endpoint: string; model: string; apiKey: string }>;
+  fetchWebPageText?(opts: { url: string }): Promise<{ ok: boolean; title?: string; text?: string; message?: string }>;
   saveLlmConfig?(opts: { endpoint: string; model: string; apiKey: string }): Promise<{ ok: boolean; message?: string }>;
   callLlmAgent?(opts: {
     systemPrompt: string;
@@ -776,4 +777,33 @@ export async function scheduleTestAlarm5Sec(): Promise<boolean> {
     }
   }, 5000);
   return true;
+}
+
+export async function fetchWebPageText(
+  url: string,
+): Promise<{ ok: boolean; title?: string; text?: string; message?: string }> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.fetchWebPageText) {
+    try {
+      return await NativeAlarm.fetchWebPageText({ url });
+    } catch {
+      return { ok: false, message: '原生抓取网页失败' };
+    }
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+    const html = await res.text();
+    const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = m ? m[1].replace(/\s+/g, ' ').trim() : '';
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, '\n')
+      .replace(/\n{2,}/g, '\n')
+      .trim()
+      .slice(0, 4500);
+    return { ok: true, title, text };
+  } catch {
+    return { ok: false, message: '浏览器端受跨域限制，请在安卓客户端使用链接解析' };
+  }
 }

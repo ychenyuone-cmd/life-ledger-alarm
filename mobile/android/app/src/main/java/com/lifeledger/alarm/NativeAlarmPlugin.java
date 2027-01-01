@@ -1255,4 +1255,78 @@ public class NativeAlarmPlugin extends Plugin {
             call.resolve(ret);
         }
     }
+
+    @PluginMethod
+    public void fetchWebPageText(PluginCall call) {
+        String urlStr = call.getString("url", "");
+        if (urlStr == null || (!urlStr.trim().startsWith("http://") && !urlStr.trim().startsWith("https://"))) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("message", "请输入有效的 http/https 链接");
+            call.resolve(ret);
+            return;
+        }
+        bgExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL u = new java.net.URL(urlStr.trim());
+                conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(12000);
+                conn.setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                );
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    ret.put("ok", false);
+                    ret.put("message", "页面访问失败（HTTP " + code + "）");
+                    call.resolve(ret);
+                    return;
+                }
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream is = conn.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    int total = 0;
+                    while ((n = is.read(buf)) != -1 && total < 204800) {
+                        baos.write(buf, 0, n);
+                        total += n;
+                    }
+                }
+                String html = new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                String title = "";
+                java.util.regex.Matcher tm = java.util.regex.Pattern
+                        .compile("(?is)<title[^>]*>(.*?)</title>")
+                        .matcher(html);
+                if (tm.find()) {
+                    title = tm.group(1).replaceAll("\\s+", " ").trim();
+                }
+                String clean = html
+                        .replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                        .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                        .replaceAll("(?is)<[^>]+>", "\n")
+                        .replace("&nbsp;", " ")
+                        .replaceAll("[ \\t\\x0B\\f\\r]+", " ")
+                        .replaceAll("\\n{2,}", "\n")
+                        .trim();
+                if (clean.length() > 4500) {
+                    clean = clean.substring(0, 4500);
+                }
+                ret.put("ok", true);
+                ret.put("title", title);
+                ret.put("text", clean);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("message", "抓取网页失败：" + (t.getMessage() != null ? t.getMessage() : "超时"));
+                call.resolve(ret);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
 }

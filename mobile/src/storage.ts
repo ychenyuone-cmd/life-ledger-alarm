@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import {
   callLlmAgent,
+  fetchWebPageText,
   getLlmConfig,
   getWebDavConfig,
   loadNativeVaultBackup,
@@ -24,7 +25,9 @@ import {
 import {
   COMMON_COOKWARE,
   COMMON_SEASONINGS,
+  estimateNutritionFromIngredients,
   RICH_RECIPES,
+  type RichMealOption,
 } from './recipes';
 
 export type AppRunMode = 'online_ai' | 'standalone' | 'pc_local';
@@ -78,6 +81,7 @@ interface LocalStoreState {
   budgets: Record<string, number>;
   profile: Omit<UserProfile, 'targets'>;
   learnedRules: LearnedRule[];
+  customRecipes?: RichMealOption[];
   appSettings?: AppSettingsSnapshot;
 }
 
@@ -99,6 +103,7 @@ function defaultLocalState(): LocalStoreState {
       goal: 'maintain',
     },
     learnedRules: [],
+    customRecipes: [],
   };
 }
 
@@ -156,6 +161,7 @@ function loadLocal(): LocalStoreState {
       budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
       profile: parsed.profile && typeof parsed.profile === 'object' ? { ...base.profile, ...parsed.profile } : base.profile,
       learnedRules,
+      customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
     };
   } catch {
     return base;
@@ -552,6 +558,7 @@ export function importLocalBackup(rawJson: string): { ok: boolean; message: stri
             (r): r is LearnedRule => Boolean(r && typeof r.keyword === 'string' && r.keyword.trim()),
           )
         : base.learnedRules,
+      customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
     };
     if (parsed.appSettings && typeof parsed.appSettings === 'object') {
       applyAppSettingsSnapshot(parsed.appSettings);
@@ -1257,7 +1264,8 @@ export const store = {
     const pantryText = db.pantry.map((p) => p.name).join(' ');
     const mySeasonings = db.seasonings || [];
     const myCookware = db.cookware || [];
-    const enriched = RICH_RECIPES.map((r) => {
+    const allRecipes = [...(db.customRecipes || []), ...RICH_RECIPES];
+    const enriched = allRecipes.map((r) => {
       const mainItems = r.ingredients_detail.filter((i) => i.group === '主料');
       const matched_pantry = mainItems
         .filter((i) => db.pantry.some((p) => i.name.includes(p.name) || p.name.includes(i.name)))
@@ -1425,7 +1433,8 @@ export const store = {
     const db = loadLocal();
     const pantryNames = db.pantry.map((p) => p.name);
     const mySeasonings = db.seasonings || [];
-    const homeRecipes = RICH_RECIPES.filter((r) => r.mode === 'home');
+    const allRecipes = [...(db.customRecipes || []), ...RICH_RECIPES];
+    const homeRecipes = allRecipes.filter((r) => r.mode === 'home');
 
     const analyzed = homeRecipes.map((r) => {
       const mainItems = r.ingredients_detail.filter((i) => i.group === '主料');
@@ -1498,6 +1507,24 @@ export const store = {
       checklist,
       reason,
     };
+  },
+
+  addCustomRecipe(recipe: RichMealOption): void {
+    const db = loadLocal();
+    const list = db.customRecipes || [];
+    const next = [recipe, ...list.filter((r) => r.dish_name !== recipe.dish_name)];
+    db.customRecipes = next;
+    saveLocal(db);
+  },
+
+  deleteCustomRecipe(dishName: string): void {
+    const db = loadLocal();
+    db.customRecipes = (db.customRecipes || []).filter((r) => r.dish_name !== dishName);
+    saveLocal(db);
+  },
+
+  async planTomorrowAlarms(): Promise<{ action: string; message: string }> {
+    return this.runAiCommand('安排明日日常');
   },
 
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
@@ -1743,7 +1770,7 @@ export const store = {
       });
 
       const baseDate = new Date(now);
-      const useTomorrow = upcomingToday.length === 0;
+      const useTomorrow = upcomingToday.length === 0 || now.getHours() >= 21 || /(明日|明天)/.test(text);
       if (useTomorrow) baseDate.setDate(baseDate.getDate() + 1);
       const targetDayPrefix = `${baseDate.getFullYear()}-${pad(baseDate.getMonth() + 1)}-${pad(baseDate.getDate())}`;
       const picked = useTomorrow ? template : upcomingToday;
@@ -2300,6 +2327,117 @@ export async function applyAiProposal(proposal: AiProposal): Promise<string> {
   if (addedTx > 0) parts.push(`记入 ${addedTx} 笔账单`);
   if (deleted > 0) parts.push(`清理 ${deleted} 项日程`);
   return parts.length > 0 ? `已确认执行：${parts.join('、')}` : '未勾选任何操作';
+}
+
+/**
+ * 解析豆果美食或任意菜谱网页链接，自动提取菜名、食材配比、步骤并预估营养成分。
+ */
+export async function analyzeRecipeUrl(
+  url: string,
+): Promise<{ ok: boolean; recipe?: RichMealOption; message: string }> {
+  const page = await fetchWebPageText(url.trim());
+  if (!page.ok || !page.text) {
+    return { ok: false, message: page.message || '未能读取该菜谱页面内容' };
+  }
+
+  const pageTitle = (page.title || '').replace(/[_|\-—].*$/, '').trim() || '自定义导入菜谱';
+
+  // 若处于「前期·在线智能」且已配 DeepSeek Key，优先由大模型精准结构化提取
+  if (getRunMode() === 'online_ai') {
+    try {
+      const cfg = await getLlmConfig();
+      if (cfg.apiKey) {
+        const systemPrompt =
+          '你是专业营养与菜谱解析助手。请根据提供的菜谱网页文本，输出严格合法的 JSON（不要 markdown 代码块）：\n' +
+          '{"dish_name":"","cook_minutes":20,"cookware":["炒锅"],"tips":"","ingredients_detail":[{"name":"","amount":"150g","group":"主料|调料"}],"rich_steps":[{"title":"步骤1","detail":""}],"calories":500,"protein_g":25,"carbs_g":45,"fat_g":18,"veggies_g":150,"est_cost":15}';
+        const aiRes = await callLlmAgent({
+          systemPrompt,
+          userPrompt: `网页标题：${pageTitle}\n网页正文摘要：\n${page.text.slice(0, 3200)}`,
+        });
+        if (aiRes.ok && aiRes.content) {
+          const clean = aiRes.content.trim().replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+          const p = JSON.parse(clean) as Partial<RichMealOption>;
+          if (p.dish_name && Array.isArray(p.ingredients_detail) && p.ingredients_detail.length > 0) {
+            return {
+              ok: true,
+              message: '已通过 DeepSeek 精准解析豆果菜谱与营养预估',
+              recipe: {
+                dish_name: p.dish_name,
+                mode: 'home',
+                focus: 'balanced',
+                difficulty: '豆果导入',
+                cook_minutes: Number(p.cook_minutes) || 20,
+                cookware: Array.isArray(p.cookware) && p.cookware.length > 0 ? p.cookware : ['炒锅'],
+                reason: `来自菜谱链接导入`,
+                tips: p.tips || '按个人口味微调咸淡与油量',
+                ingredients_detail: p.ingredients_detail,
+                rich_steps:
+                  Array.isArray(p.rich_steps) && p.rich_steps.length > 0
+                    ? p.rich_steps
+                    : [{ title: '制作步骤', detail: page.text.slice(0, 220) }],
+                calories: Math.round(Number(p.calories) || 480),
+                protein_g: Number(p.protein_g) || 22,
+                carbs_g: Number(p.carbs_g) || 40,
+                fat_g: Number(p.fat_g) || 16,
+                veggies_g: Math.round(Number(p.veggies_g) || 150),
+                est_cost: Math.round(Number(p.est_cost) || 15),
+                isCustom: true,
+              },
+            };
+          }
+        }
+      }
+    } catch {
+      // 回退本地正则解析
+    }
+  }
+
+  // 单机/无 Key 兜底：本地正则提取配料克数与步骤并估算营养
+  const ingList: Array<{ name: string; amount: string; group: '主料' | '调料' }> = [];
+  const ingForEst: Array<{ name: string; grams: number }> = [];
+  const reg = /([\u4e00-\u9fa5]{1,8})\s*[:：]?\s*(\d{1,4})\s*(g|克|ml|毫升|个|根|勺)/gi;
+  const seen = new Set<string>();
+  for (const m of page.text.matchAll(reg)) {
+    const name = m[1].trim();
+    const num = Number(m[2]);
+    const unit = m[3];
+    if (seen.has(name) || /(步骤|分钟|收藏|点赞|浏览|评论)/.test(name)) continue;
+    seen.add(name);
+    const isSeas = /(盐|油|生抽|老抽|醋|糖|料酒|蒜|姜|葱|胡椒|鸡精)/.test(name);
+    ingList.push({ name, amount: `${num}${unit}`, group: isSeas ? '调料' : '主料' });
+    const grams = unit === '个' ? num * 55 : unit === '根' ? num * 80 : unit === '勺' ? num * 12 : num;
+    ingForEst.push({ name, grams });
+    if (ingList.length >= 12) break;
+  }
+
+  const est = estimateNutritionFromIngredients(
+    ingForEst.length > 0 ? ingForEst : [{ name: pageTitle, grams: 250 }],
+  );
+
+  return {
+    ok: true,
+    message: '已抓取网页并按配料估算营养，请核对后保存',
+    recipe: {
+      dish_name: pageTitle,
+      mode: 'home',
+      focus: 'balanced',
+      difficulty: '链接导入',
+      cook_minutes: 20,
+      cookware: ['炒锅'],
+      reason: '从外部菜谱链接导入',
+      tips: '可在下方自由调整食材克数，系统会自动重算营养',
+      ingredients_detail:
+        ingList.length > 0 ? ingList : [{ name: pageTitle, amount: '250g', group: '主料' }],
+      rich_steps: [{ title: '参考做法摘要', detail: page.text.slice(0, 360) }],
+      calories: est.calories || 420,
+      protein_g: est.protein_g || 18,
+      carbs_g: est.carbs_g || 38,
+      fat_g: est.fat_g || 15,
+      veggies_g: est.veggies_g || 120,
+      est_cost: 15,
+      isCustom: true,
+    },
+  };
 }
 
 /**

@@ -32,6 +32,97 @@ export interface RichMealOption {
   to_buy?: string[];
   missing_seasonings?: string[];
   missing_cookware?: string[];
+  isCustom?: boolean;
+}
+
+export interface FoodNutritionItem {
+  name: string;
+  category: '主食' | '蛋白' | '蔬菜' | '蛋奶油脂';
+  defaultGrams: number;
+  per100g: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    veggies_g: number;
+  };
+}
+
+export const COMMON_FOOD_NUTRITION: FoodNutritionItem[] = [
+  { name: '米饭', category: '主食', defaultGrams: 200, per100g: { calories: 116, protein_g: 2.6, carbs_g: 25.9, fat_g: 0.3, veggies_g: 0 } },
+  { name: '莜面', category: '主食', defaultGrams: 150, per100g: { calories: 335, protein_g: 12.2, carbs_g: 62.0, fat_g: 5.5, veggies_g: 0 } },
+  { name: '面条', category: '主食', defaultGrams: 180, per100g: { calories: 138, protein_g: 4.5, carbs_g: 28.0, fat_g: 0.7, veggies_g: 0 } },
+  { name: '焙子/馒头', category: '主食', defaultGrams: 100, per100g: { calories: 233, protein_g: 7.0, carbs_g: 47.0, fat_g: 1.1, veggies_g: 0 } },
+  { name: '土豆', category: '主食', defaultGrams: 150, per100g: { calories: 77, protein_g: 2.0, carbs_g: 17.2, fat_g: 0.2, veggies_g: 40 } },
+  { name: '羊腿肉', category: '蛋白', defaultGrams: 150, per100g: { calories: 203, protein_g: 19.0, carbs_g: 0, fat_g: 14.0, veggies_g: 0 } },
+  { name: '牛腩', category: '蛋白', defaultGrams: 150, per100g: { calories: 190, protein_g: 20.2, carbs_g: 0, fat_g: 12.0, veggies_g: 0 } },
+  { name: '鸡腿肉', category: '蛋白', defaultGrams: 160, per100g: { calories: 181, protein_g: 18.5, carbs_g: 0, fat_g: 11.5, veggies_g: 0 } },
+  { name: '鸡胸肉', category: '蛋白', defaultGrams: 150, per100g: { calories: 133, protein_g: 24.6, carbs_g: 1.2, fat_g: 2.5, veggies_g: 0 } },
+  { name: '猪瘦肉', category: '蛋白', defaultGrams: 130, per100g: { calories: 143, protein_g: 20.3, carbs_g: 1.5, fat_g: 6.2, veggies_g: 0 } },
+  { name: '豆腐/豆皮', category: '蛋白', defaultGrams: 150, per100g: { calories: 110, protein_g: 11.5, carbs_g: 4.2, fat_g: 5.0, veggies_g: 0 } },
+  { name: '鸡蛋', category: '蛋奶油脂', defaultGrams: 110, per100g: { calories: 144, protein_g: 13.3, carbs_g: 2.8, fat_g: 8.8, veggies_g: 0 } },
+  { name: '纯牛奶', category: '蛋奶油脂', defaultGrams: 250, per100g: { calories: 60, protein_g: 3.2, carbs_g: 4.8, fat_g: 3.2, veggies_g: 0 } },
+  { name: '食用油', category: '蛋奶油脂', defaultGrams: 12, per100g: { calories: 899, protein_g: 0, carbs_g: 0, fat_g: 99.9, veggies_g: 0 } },
+  { name: '大白菜', category: '蔬菜', defaultGrams: 200, per100g: { calories: 17, protein_g: 1.5, carbs_g: 3.2, fat_g: 0.1, veggies_g: 100 } },
+  { name: '菠菜', category: '蔬菜', defaultGrams: 180, per100g: { calories: 28, protein_g: 2.6, carbs_g: 4.5, fat_g: 0.3, veggies_g: 100 } },
+  { name: '番茄', category: '蔬菜', defaultGrams: 180, per100g: { calories: 19, protein_g: 0.9, carbs_g: 4.0, fat_g: 0.2, veggies_g: 100 } },
+  { name: '黄瓜', category: '蔬菜', defaultGrams: 150, per100g: { calories: 16, protein_g: 0.8, carbs_g: 2.9, fat_g: 0.2, veggies_g: 100 } },
+  { name: '青椒', category: '蔬菜', defaultGrams: 100, per100g: { calories: 22, protein_g: 1.0, carbs_g: 5.4, fat_g: 0.2, veggies_g: 100 } },
+  { name: '洋葱', category: '蔬菜', defaultGrams: 100, per100g: { calories: 40, protein_g: 1.1, carbs_g: 9.0, fat_g: 0.2, veggies_g: 100 } },
+  { name: '大葱', category: '蔬菜', defaultGrams: 40, per100g: { calories: 31, protein_g: 1.7, carbs_g: 6.5, fat_g: 0.3, veggies_g: 100 } },
+  { name: '胡萝卜', category: '蔬菜', defaultGrams: 100, per100g: { calories: 39, protein_g: 1.0, carbs_g: 8.8, fat_g: 0.2, veggies_g: 100 } },
+];
+
+/** 根据食材名称与克数实时预估本顿饭或菜谱的营养成分。 */
+export function estimateNutritionFromIngredients(
+  items: Array<{ name: string; grams: number }>,
+): { calories: number; protein_g: number; carbs_g: number; fat_g: number; veggies_g: number } {
+  let calories = 0;
+  let protein_g = 0;
+  let carbs_g = 0;
+  let fat_g = 0;
+  let veggies_g = 0;
+
+  for (const item of items) {
+    const g = Math.max(0, Number(item.grams) || 0);
+    if (!g || !item.name.trim()) continue;
+    const n = item.name.trim();
+    const matched =
+      COMMON_FOOD_NUTRITION.find((f) => f.name === n) ||
+      COMMON_FOOD_NUTRITION.find((f) => n.includes(f.name) || f.name.includes(n));
+    const ratio = g / 100;
+    if (matched) {
+      calories += matched.per100g.calories * ratio;
+      protein_g += matched.per100g.protein_g * ratio;
+      carbs_g += matched.per100g.carbs_g * ratio;
+      fat_g += matched.per100g.fat_g * ratio;
+      veggies_g += matched.per100g.veggies_g * ratio;
+    } else if (/(肉|鱼|虾|排|鸭|鸡|牛|羊)/.test(n)) {
+      calories += 175 * ratio;
+      protein_g += 19 * ratio;
+      fat_g += 10 * ratio;
+    } else if (/(菜|瓜|椒|茄|笋|菇|豆角|西红柿|萝卜|西兰花)/.test(n)) {
+      calories += 24 * ratio;
+      protein_g += 1.5 * ratio;
+      carbs_g += 4.5 * ratio;
+      veggies_g += g;
+    } else if (/(饭|面|粉|饼|馒头|饺|包|粥)/.test(n)) {
+      calories += 150 * ratio;
+      protein_g += 4 * ratio;
+      carbs_g += 30 * ratio;
+    } else {
+      calories += 80 * ratio;
+      carbs_g += 10 * ratio;
+    }
+  }
+
+  return {
+    calories: Math.round(calories),
+    protein_g: Number(protein_g.toFixed(1)),
+    carbs_g: Number(carbs_g.toFixed(1)),
+    fat_g: Number(fat_g.toFixed(1)),
+    veggies_g: Math.round(veggies_g),
+  };
 }
 
 export const COMMON_SEASONINGS = [

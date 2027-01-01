@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.4.1",
-  "apkVersion": "2.4.1",
+  "webVersion": "v2.5.0",
+  "apkVersion": "2.5.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.4.1 新增 App 内实时下载进度条、系统通知栏下载进度，以及“安装已下载的安装包”常驻按钮（退出重进或开完未知来源权限回来可直接一键安装）。"
+  "releaseNotes": "v2.5.0 重大更新：1) 晚上21:00后一键安排明日全天日程；2) 新增「🍱 自由搭餐估算营养」长期工具；3) 新增「➕ 新增菜谱 / 豆果链接分析」支持粘贴豆果美食链接自动提取配料、步骤与营养预估。"
 }
