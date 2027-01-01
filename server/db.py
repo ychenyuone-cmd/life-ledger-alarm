@@ -37,10 +37,16 @@ def init_db() -> None:
                 note TEXT NOT NULL DEFAULT '',
                 tx_time TEXT NOT NULL,
                 linked_alarm_id INTEGER,
+                counterparty TEXT NOT NULL DEFAULT '',
+                settlement_status TEXT NOT NULL DEFAULT 'settled',
+                related_title TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
             """
         )
+        _ensure_column(conn, "transactions", "counterparty", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "transactions", "settlement_status", "TEXT NOT NULL DEFAULT 'settled'")
+        _ensure_column(conn, "transactions", "related_title", "TEXT NOT NULL DEFAULT ''")
 
         conn.execute(
             """
@@ -126,6 +132,17 @@ def init_db() -> None:
             """
         )
         conn.execute("INSERT OR IGNORE INTO user_profile (id) VALUES (1);")
+
+        # 手机与电脑本地版双向全量快照同步表
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS local_snapshots (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
 
         conn.commit()
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 禁止公网明文 HTTP 传输，保障隐私与数据安全 -->
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- 仅放行本机回环地址，支持 USB adb reverse 零公网暴露连接电脑本地版 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

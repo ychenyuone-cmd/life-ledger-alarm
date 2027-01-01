@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import socket
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal, Optional
@@ -22,7 +24,7 @@ from nutrition import (
 app = FastAPI(
     title="LifeLedger Alarm API",
     description="个人生活时间轴、场景化记账、强提醒闹铃与科学营养搭配服务",
-    version="0.3.0",
+    version="2.3.0",
 )
 
 app.add_middleware(
@@ -50,6 +52,24 @@ class TransactionCreate(BaseModel):
     note: str = Field(default="", max_length=200)
     tx_time: Optional[str] = None
     linked_alarm_id: Optional[int] = None
+    counterparty: str = Field(default="", max_length=64)
+    settlement_status: Literal["settled", "receivable", "payable"] = "settled"
+    related_title: str = Field(default="", max_length=120)
+
+
+class TransactionUpdate(BaseModel):
+    tx_type: Optional[Literal["expense", "income"]] = None
+    amount: Optional[float] = Field(default=None, gt=0)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    account: Optional[str] = Field(default=None, max_length=32)
+    note: Optional[str] = Field(default=None, max_length=200)
+    counterparty: Optional[str] = Field(default=None, max_length=64)
+    settlement_status: Optional[Literal["settled", "receivable", "payable"]] = None
+    related_title: Optional[str] = Field(default=None, max_length=120)
+
+
+class SyncSnapshotPayload(BaseModel):
+    payload_json: str = Field(..., min_length=2)
 
 
 class QuickTextTx(BaseModel):
@@ -245,9 +265,54 @@ def _parse_quick_tx(text: str) -> dict:
     }
 
 
+def _get_lan_ips() -> list[str]:
+    ips: list[str] = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    return ips
+
+
 @app.get("/api/health")
 def health_check() -> dict:
-    return {"status": "ok", "time": _now_str()}
+    return {"status": "ok", "version": "2.3.0", "time": _now_str(), "lan_ips": _get_lan_ips()}
+
+
+@app.post("/api/sync/snapshot")
+def upload_sync_snapshot(payload: SyncSnapshotPayload) -> dict:
+    """接收并持久化手机/电脑全量 JSON 快照（含往来信息、历史设置与已沉淀个人习惯库）。"""
+    try:
+        parsed = json.loads(payload.payload_json)
+        if not isinstance(parsed, dict):
+            raise ValueError("快照根结构必须是 JSON 对象")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"无效的快照 JSON: {exc}") from exc
+
+    now = _now_str()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO local_snapshots (id, payload_json, updated_at)
+            VALUES (1, ?, ?)
+            """,
+            (payload.payload_json, now),
+        )
+    return {"ok": True, "updated_at": now}
+
+
+@app.get("/api/sync/snapshot")
+def get_sync_snapshot() -> dict:
+    """读取电脑本地端最新保存的同步快照。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT payload_json, updated_at FROM local_snapshots WHERE id = 1").fetchone()
+    if not row:
+        return {"ok": False, "payload_json": "", "message": "电脑端暂无同步快照"}
+    return {"ok": True, "payload_json": row["payload_json"], "updated_at": row["updated_at"]}
 
 
 # ---------- 记账接口 ----------
@@ -260,8 +325,8 @@ def create_transaction(payload: TransactionCreate) -> dict:
         cur = conn.execute(
             """
             INSERT INTO transactions
-                (tx_type, amount, category, account, note, tx_time, linked_alarm_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (tx_type, amount, category, account, note, tx_time, linked_alarm_id, counterparty, settlement_status, related_title)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.tx_type,
@@ -271,9 +336,53 @@ def create_transaction(payload: TransactionCreate) -> dict:
                 payload.note.strip(),
                 tx_time,
                 payload.linked_alarm_id,
+                payload.counterparty.strip(),
+                payload.settlement_status,
+                payload.related_title.strip(),
             ),
         )
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+@app.patch("/api/transactions/{tx_id}")
+def update_transaction(tx_id: int, payload: TransactionUpdate) -> dict:
+    """更新单笔账单的分类、往来对象、关联日程或结清状态。"""
+    updates: list[str] = []
+    params: list[object] = []
+    if payload.tx_type is not None:
+        updates.append("tx_type = ?")
+        params.append(payload.tx_type)
+    if payload.amount is not None:
+        updates.append("amount = ?")
+        params.append(round(payload.amount, 2))
+    if payload.category is not None:
+        updates.append("category = ?")
+        params.append(payload.category.strip())
+    if payload.account is not None:
+        updates.append("account = ?")
+        params.append(payload.account.strip())
+    if payload.note is not None:
+        updates.append("note = ?")
+        params.append(payload.note.strip())
+    if payload.counterparty is not None:
+        updates.append("counterparty = ?")
+        params.append(payload.counterparty.strip())
+    if payload.settlement_status is not None:
+        updates.append("settlement_status = ?")
+        params.append(payload.settlement_status)
+    if payload.related_title is not None:
+        updates.append("related_title = ?")
+        params.append(payload.related_title.strip())
+
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="未找到该笔账单")
+        if updates:
+            params.append(tx_id)
+            conn.execute(f"UPDATE transactions SET {', '.join(updates)} WHERE id = ?", params)
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
     return dict(row)
 
 

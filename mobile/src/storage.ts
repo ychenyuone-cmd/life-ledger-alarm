@@ -15,6 +15,7 @@ import {
   type LedgerSummary,
   type NutritionToday,
   type PantryItem,
+  type SettlementStatus,
   type SubTask,
   type TaskType,
   type Transaction,
@@ -26,7 +27,20 @@ import {
   RICH_RECIPES,
 } from './recipes';
 
-export type AppRunMode = 'online' | 'local';
+export type AppRunMode = 'online_ai' | 'standalone' | 'pc_local';
+
+export interface LearnedRule {
+  id: string;
+  keyword: string;
+  kind: 'tx' | 'alarm';
+  tx_type?: 'expense' | 'income';
+  category?: string;
+  account?: string;
+  counterparty?: string;
+  task_type?: TaskType;
+  hit_count: number;
+  updated_at: string;
+}
 
 export interface DailyBrief {
   generated_at: string;
@@ -40,15 +54,17 @@ const MODE_KEY = 'lifeledger_run_mode';
 const LOCAL_DB_KEY = 'lifeledger_local_store_v1';
 const DARK_KEY = 'lifeledger_dark';
 const PIN_KEY = 'lifeledger_pin_code';
+const CUSTOM_COUNTERPARTIES_KEY = 'lifeledger_custom_counterparties';
 
 export interface AppSettingsSnapshot {
-  runMode?: AppRunMode;
+  runMode?: AppRunMode | 'online' | 'local';
   apiBase?: string;
   dark?: boolean;
   pinCode?: string;
   customExpenseCats?: string[];
   customIncomeCats?: string[];
   customAccounts?: string[];
+  customCounterparties?: string[];
 }
 
 interface LocalStoreState {
@@ -61,6 +77,7 @@ interface LocalStoreState {
   mealLogs: NutritionToday['logs'];
   budgets: Record<string, number>;
   profile: Omit<UserProfile, 'targets'>;
+  learnedRules: LearnedRule[];
   appSettings?: AppSettingsSnapshot;
 }
 
@@ -81,6 +98,7 @@ function defaultLocalState(): LocalStoreState {
       gender: 'male',
       goal: 'maintain',
     },
+    learnedRules: [],
   };
 }
 
@@ -113,8 +131,19 @@ function loadLocal(): LocalStoreState {
           account: typeof t.account === 'string' ? t.account : '微信',
           note: typeof t.note === 'string' ? t.note : '',
           tx_time: typeof t.tx_time === 'string' ? t.tx_time : '',
+          counterparty: typeof t.counterparty === 'string' ? t.counterparty : '',
+          settlement_status:
+            t.settlement_status === 'receivable' || t.settlement_status === 'payable'
+              ? t.settlement_status
+              : ('settled' as SettlementStatus),
+          related_title: typeof t.related_title === 'string' ? t.related_title : '',
         }))
       : base.transactions;
+    const learnedRules = Array.isArray(parsed.learnedRules)
+      ? parsed.learnedRules.filter(
+          (r): r is LearnedRule => Boolean(r && typeof r.keyword === 'string' && r.keyword.trim()),
+        )
+      : base.learnedRules;
     return {
       ...base,
       ...parsed,
@@ -126,6 +155,7 @@ function loadLocal(): LocalStoreState {
       mealLogs: Array.isArray(parsed.mealLogs) ? parsed.mealLogs : base.mealLogs,
       budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
       profile: parsed.profile && typeof parsed.profile === 'object' ? { ...base.profile, ...parsed.profile } : base.profile,
+      learnedRules,
     };
   } catch {
     return base;
@@ -170,13 +200,21 @@ function readAppSettingsSnapshot(): AppSettingsSnapshot {
     customExpenseCats: readList('lifeledger_custom_expense_cats'),
     customIncomeCats: readList('lifeledger_custom_income_cats'),
     customAccounts: readList('lifeledger_custom_accounts'),
+    customCounterparties: readList(CUSTOM_COUNTERPARTIES_KEY),
   };
+}
+
+function normalizeRunMode(raw?: string | null): AppRunMode {
+  if (raw === 'online_ai' || raw === 'online') return 'online_ai';
+  if (raw === 'standalone' || raw === 'local') return 'standalone';
+  if (raw === 'pc_local') return 'pc_local';
+  return 'online_ai';
 }
 
 function applyAppSettingsSnapshot(settings?: AppSettingsSnapshot): void {
   if (!settings) return;
-  if (settings.runMode === 'local' || settings.runMode === 'online') {
-    localStorage.setItem(MODE_KEY, settings.runMode);
+  if (settings.runMode) {
+    localStorage.setItem(MODE_KEY, normalizeRunMode(settings.runMode));
   }
   if (typeof settings.apiBase === 'string') {
     setApiBase(settings.apiBase);
@@ -196,6 +234,9 @@ function applyAppSettingsSnapshot(settings?: AppSettingsSnapshot): void {
   }
   if (Array.isArray(settings.customAccounts)) {
     localStorage.setItem('lifeledger_custom_accounts', JSON.stringify(settings.customAccounts));
+  }
+  if (Array.isArray(settings.customCounterparties)) {
+    localStorage.setItem(CUSTOM_COUNTERPARTIES_KEY, JSON.stringify(settings.customCounterparties));
   }
 }
 
@@ -257,18 +298,169 @@ function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['target
 }
 
 export function getRunMode(): AppRunMode {
-  const saved = localStorage.getItem(MODE_KEY);
-  if (saved === 'local' || saved === 'online') return saved;
-  return 'local';
+  return normalizeRunMode(localStorage.getItem(MODE_KEY));
 }
 
 function isCustomBackend(): boolean {
   return Boolean(getApiBase());
 }
 
+function isPcLocalActive(): boolean {
+  return getRunMode() === 'pc_local' && isCustomBackend();
+}
+
 export function setRunMode(mode: AppRunMode): void {
   localStorage.setItem(MODE_KEY, mode);
   syncSettingsSnapshot();
+}
+
+/** 规范化默认往来对象（当用户未显式填写时按分类自动推断关联对象）。 */
+export function inferCounterparty(category: string, note = ''): string {
+  const combined = `${category} ${note}`;
+  if (/(跑单|骑手|外卖单|美团众包|蜂鸟|充电|加油|换电)/.test(combined)) return '跑单平台';
+  if (/(厂家|进货|一件代发|快递|打包)/.test(combined)) return '特产厂家';
+  if (/(代销|特产|客户|卖给|收款)/.test(combined)) return '特产客户';
+  if (/(买菜|菜市场|超市|生鲜|果蔬)/.test(combined)) return '菜市场/超市';
+  if (/(外卖|沙县|拉面|黄焖鸡|煎饼|麻辣烫|肉夹馍|餐饮|饭)/.test(combined)) return '外卖平台';
+  if (/(家人|朋友|借给|代付|红包|还款)/.test(combined)) return '家人/朋友';
+  return '';
+}
+
+const RULE_STOPWORDS = new Set([
+  '花费', '支出', '收入', '今天', '昨天', '明天', '刚刚', '微信', '支付宝', '银行卡', '信用卡',
+  '花了', '赚了', '付了', '收了', '一块', '元钱', '记账', '一笔', '一下', '帮我', '记录',
+]);
+
+function extractRuleKeyword(raw: string): string {
+  const tokens = raw
+    .replace(/[\d.,¥￥元块:：;；/\\\-—()（）\[\]【】@]/g, ' ')
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && s.length <= 10 && !RULE_STOPWORDS.has(s));
+  return tokens[0] || '';
+}
+
+/** 从记账行为中自动沉淀一条本地个人习惯规则（供后期纯单机版零 API 精准匹配）。 */
+function learnRuleFromTransaction(db: LocalStoreState, tx: Transaction): void {
+  const candidate = (tx.counterparty || '').trim() || extractRuleKeyword(tx.note || '');
+  if (!candidate || candidate.length < 2 || candidate.length > 10 || RULE_STOPWORDS.has(candidate)) {
+    return;
+  }
+  if (!Array.isArray(db.learnedRules)) db.learnedRules = [];
+  const lower = candidate.toLowerCase();
+  const existing = db.learnedRules.find((r) => r.kind === 'tx' && r.keyword.toLowerCase() === lower);
+  const ts = nowIso();
+  if (existing) {
+    existing.tx_type = tx.tx_type;
+    existing.category = tx.category;
+    existing.account = tx.account;
+    if (tx.counterparty) existing.counterparty = tx.counterparty;
+    existing.hit_count = (existing.hit_count || 0) + 1;
+    existing.updated_at = ts;
+  } else {
+    db.learnedRules.push({
+      id: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      keyword: candidate,
+      kind: 'tx',
+      tx_type: tx.tx_type,
+      category: tx.category,
+      account: tx.account,
+      counterparty: tx.counterparty || undefined,
+      hit_count: 1,
+      updated_at: ts,
+    });
+  }
+  db.learnedRules = db.learnedRules
+    .sort((a, b) => (b.hit_count || 0) - (a.hit_count || 0) || b.updated_at.localeCompare(a.updated_at))
+    .slice(0, 120);
+}
+
+function matchLearnedTxRule(rules: LearnedRule[], text: string): LearnedRule | null {
+  const q = text.trim().toLowerCase();
+  if (!q) return null;
+  const sorted = [...rules]
+    .filter((r) => r.kind === 'tx' && r.keyword.trim().length >= 2)
+    .sort((a, b) => (b.hit_count || 0) - (a.hit_count || 0) || b.keyword.length - a.keyword.length);
+  for (const r of sorted) {
+    if (q.includes(r.keyword.trim().toLowerCase())) {
+      return r;
+    }
+  }
+  return null;
+}
+
+function normalizePcBase(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '');
+}
+
+/** 检测电脑本地版 FastAPI 服务连通性。 */
+export async function testPcConnection(
+  baseUrl: string,
+): Promise<{ ok: boolean; message: string; lanIps?: string[] }> {
+  const clean = normalizePcBase(baseUrl);
+  if (!clean) return { ok: false, message: '请先填写电脑服务地址（如 http://127.0.0.1:8000）' };
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${clean}/api/health`, { signal: controller.signal, cache: 'no-store' });
+    window.clearTimeout(timer);
+    if (!res.ok) return { ok: false, message: `连接失败（HTTP ${res.status}）` };
+    const data = (await res.json()) as { status?: string; version?: string; lan_ips?: string[] };
+    const ver = data.version ? ` v${data.version}` : '';
+    return {
+      ok: true,
+      message: `电脑本地版连接成功${ver}`,
+      lanIps: Array.isArray(data.lan_ips) ? data.lan_ips : [],
+    };
+  } catch {
+    return {
+      ok: false,
+      message: '无法连接电脑服务：请确认电脑已运行 start_pc_local.bat（USB 连接需先执行 adb reverse tcp:8000 tcp:8000）',
+    };
+  }
+}
+
+/** 将手机完整本地数据与沉淀习惯推送到电脑本地版 SQLite 快照。 */
+export async function pushSnapshotToPc(baseUrl: string): Promise<{ ok: boolean; message: string }> {
+  const clean = normalizePcBase(baseUrl);
+  if (!clean) return { ok: false, message: '请先填写电脑服务地址' };
+  try {
+    const payload_json = exportLocalBackup();
+    const res = await fetch(`${clean}/api/sync/snapshot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload_json }),
+    });
+    if (!res.ok) return { ok: false, message: `上传失败（HTTP ${res.status}）` };
+    const data = (await res.json()) as { ok?: boolean; updated_at?: string; message?: string };
+    return {
+      ok: Boolean(data.ok),
+      message: data.ok ? `已上传完整快照至电脑（${(data.updated_at || '').slice(11, 19)}）` : data.message || '上传失败',
+    };
+  } catch {
+    return { ok: false, message: '上传失败，请检查电脑服务连接状态' };
+  }
+}
+
+/** 从电脑本地版拉取最新快照并安全恢复到本地（不触发 WebDAV 回传死循环）。 */
+export async function pullSnapshotFromPc(baseUrl: string): Promise<{ ok: boolean; message: string }> {
+  const clean = normalizePcBase(baseUrl);
+  if (!clean) return { ok: false, message: '请先填写电脑服务地址' };
+  try {
+    const res = await fetch(`${clean}/api/sync/snapshot`, { cache: 'no-store' });
+    if (!res.ok) return { ok: false, message: `拉取失败（HTTP ${res.status}）` };
+    const data = (await res.json()) as { ok?: boolean; payload_json?: string; message?: string };
+    if (!data.ok || !data.payload_json) {
+      return { ok: false, message: data.message || '电脑端暂无同步快照，请先从手机上传一次' };
+    }
+    suppressAutoUpload = true;
+    const imported = importLocalBackup(data.payload_json);
+    suppressAutoUpload = false;
+    return imported;
+  } catch {
+    suppressAutoUpload = false;
+    return { ok: false, message: '拉取失败，请检查电脑服务连接状态' };
+  }
 }
 
 export function exportLocalBackup(): string {
@@ -355,6 +547,11 @@ export function importLocalBackup(rawJson: string): { ok: boolean; message: stri
       mealLogs: Array.isArray(parsed.mealLogs) ? parsed.mealLogs : base.mealLogs,
       budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
       profile: parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : base.profile,
+      learnedRules: Array.isArray(parsed.learnedRules)
+        ? parsed.learnedRules.filter(
+            (r): r is LearnedRule => Boolean(r && typeof r.keyword === 'string' && r.keyword.trim()),
+          )
+        : base.learnedRules,
     };
     if (parsed.appSettings && typeof parsed.appSettings === 'object') {
       applyAppSettingsSnapshot(parsed.appSettings);
@@ -376,8 +573,58 @@ const nowIso = () => {
 
 /** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
 export const store = {
+  async listLearnedRules(): Promise<LearnedRule[]> {
+    const db = loadLocal();
+    return [...(db.learnedRules || [])].sort(
+      (a, b) => (b.hit_count || 0) - (a.hit_count || 0) || b.updated_at.localeCompare(a.updated_at),
+    );
+  },
+
+  addLearnedRule(rule: {
+    keyword: string;
+    tx_type: 'expense' | 'income';
+    category: string;
+    account?: string;
+    counterparty?: string;
+  }): void {
+    const kw = rule.keyword.trim();
+    if (!kw) return;
+    const db = loadLocal();
+    if (!Array.isArray(db.learnedRules)) db.learnedRules = [];
+    const lower = kw.toLowerCase();
+    const existing = db.learnedRules.find((r) => r.kind === 'tx' && r.keyword.toLowerCase() === lower);
+    const ts = nowIso();
+    if (existing) {
+      existing.tx_type = rule.tx_type;
+      existing.category = rule.category.trim() || existing.category;
+      existing.account = rule.account || existing.account || '微信';
+      existing.counterparty = rule.counterparty?.trim() || existing.counterparty;
+      existing.hit_count = (existing.hit_count || 0) + 1;
+      existing.updated_at = ts;
+    } else {
+      db.learnedRules.unshift({
+        id: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        keyword: kw,
+        kind: 'tx',
+        tx_type: rule.tx_type,
+        category: rule.category.trim() || '其他',
+        account: rule.account || '微信',
+        counterparty: rule.counterparty?.trim() || undefined,
+        hit_count: 1,
+        updated_at: ts,
+      });
+    }
+    saveLocal(db);
+  },
+
+  deleteLearnedRule(id: string): void {
+    const db = loadLocal();
+    db.learnedRules = (db.learnedRules || []).filter((r) => r.id !== id);
+    saveLocal(db);
+  },
+
   async getSummary(month: string): Promise<LedgerSummary> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.getSummary(month);
+    if (isPcLocalActive()) return api.getSummary(month);
     const db = loadLocal();
     const txs = db.transactions.filter((t) => t.tx_time.startsWith(month));
     const total_expense = txs.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
@@ -403,7 +650,7 @@ export const store = {
   },
 
   async setBudget(limit_amount: number, month: string): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.setBudget(limit_amount, month);
       return;
     }
@@ -413,7 +660,7 @@ export const store = {
   },
 
   async listTransactions(month: string): Promise<Transaction[]> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.listTransactions(month);
+    if (isPcLocalActive()) return api.listTransactions(month);
     const db = loadLocal();
     return db.transactions.filter((t) => t.tx_time.startsWith(month));
   },
@@ -424,9 +671,13 @@ export const store = {
     category: string;
     account?: string;
     note?: string;
+    counterparty?: string;
+    settlement_status?: SettlementStatus;
+    related_title?: string;
   }): Promise<Transaction> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.createTransaction(data);
+    if (isPcLocalActive()) return api.createTransaction(data);
     const db = loadLocal();
+    const counterparty = (data.counterparty ?? '').trim() || inferCounterparty(data.category, data.note || '');
     const tx: Transaction = {
       id: db.nextId++,
       tx_type: data.tx_type,
@@ -436,16 +687,31 @@ export const store = {
       note: data.note || '',
       tx_time: nowIso(),
       linked_alarm_id: null,
+      counterparty,
+      settlement_status: data.settlement_status || 'settled',
+      related_title: (data.related_title || '').trim(),
     };
     db.transactions.unshift(tx);
+    if (tx.note.trim() || tx.counterparty) {
+      learnRuleFromTransaction(db, tx);
+    }
     saveLocal(db);
     return tx;
   },
 
   async updateTransaction(
     id: number,
-    patch: Partial<Pick<Transaction, 'tx_type' | 'amount' | 'category' | 'account' | 'note'>>,
+    patch: Partial<
+      Pick<
+        Transaction,
+        'tx_type' | 'amount' | 'category' | 'account' | 'note' | 'counterparty' | 'settlement_status' | 'related_title'
+      >
+    >,
   ): Promise<void> {
+    if (isPcLocalActive()) {
+      await api.updateTransaction(id, patch);
+      return;
+    }
     const db = loadLocal();
     const tx = db.transactions.find((t) => t.id === id);
     if (!tx) return;
@@ -454,45 +720,64 @@ export const store = {
     if (patch.category !== undefined) tx.category = patch.category.trim() || tx.category;
     if (patch.account !== undefined) tx.account = patch.account;
     if (patch.note !== undefined) tx.note = patch.note.trim();
+    if (patch.counterparty !== undefined) tx.counterparty = patch.counterparty.trim();
+    if (patch.settlement_status !== undefined) tx.settlement_status = patch.settlement_status;
+    if (patch.related_title !== undefined) tx.related_title = patch.related_title.trim();
+    if (patch.category !== undefined || patch.counterparty !== undefined) {
+      learnRuleFromTransaction(db, tx);
+    }
     saveLocal(db);
   },
 
   async quickTransaction(text: string): Promise<Transaction> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.quickTransaction(text);
+    if (isPcLocalActive()) return api.quickTransaction(text);
+    const db = loadLocal();
     const match = text.match(/(\d+(?:\.\d{1,2})?)/);
     if (!match) throw new Error('未能识别金额，例如：跑单赚了180');
     const amount = Number(match[1]);
-    const isIncome =
-      /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金)/.test(text) &&
-      !/(加油|充电|花了|支出|成本|买)/.test(text);
+    const matchedRule = matchLearnedTxRule(db.learnedRules || [], text);
+    const isIncome = matchedRule?.tx_type
+      ? matchedRule.tx_type === 'income'
+      : /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金)/.test(text) &&
+        !/(加油|充电|花了|支出|成本|买)/.test(text);
     const account = text.includes('支付宝')
       ? '支付宝'
       : text.includes('信用卡')
         ? '信用卡'
         : text.includes('银行卡')
           ? '银行卡'
-          : '微信';
-    const category = isIncome
-      ? text.includes('跑单')
-        ? '跑单收入'
-        : /(代销|特产|代发)/.test(text)
-          ? '特产代销'
-          : '其他收入'
-      : /(加油|充电|保养)/.test(text)
-        ? '跑单成本'
-        : text.includes('买菜')
-          ? '买菜'
-          : /(饭|外卖|吃)/.test(text)
-            ? '餐饮'
-            : text.includes('车')
-              ? '交通'
-              : '其他';
+          : matchedRule?.account || '微信';
+    const category =
+      matchedRule?.category ||
+      (isIncome
+        ? text.includes('跑单')
+          ? '跑单收入'
+          : /(代销|特产|代发)/.test(text)
+            ? '特产代销'
+            : '其他收入'
+        : /(加油|充电|保养)/.test(text)
+          ? '跑单成本'
+          : text.includes('买菜')
+            ? '买菜'
+            : /(饭|外卖|吃)/.test(text)
+              ? '餐饮'
+              : text.includes('车')
+                ? '交通'
+                : '其他');
+    const settlement_status: SettlementStatus = /(欠我|待收|赊账|垫付)/.test(text)
+      ? 'receivable'
+      : /(我欠|待付|赊购|未付)/.test(text)
+        ? 'payable'
+        : 'settled';
+    const counterparty = matchedRule?.counterparty || inferCounterparty(category, text);
     return this.createTransaction({
       tx_type: isIncome ? 'income' : 'expense',
       amount,
       category,
       account,
       note: text,
+      counterparty,
+      settlement_status,
     });
   },
 
@@ -501,13 +786,13 @@ export const store = {
     source?: string;
     auto_complete_task?: boolean;
   }): Promise<{ transaction: Transaction; matched_alarm: AlarmItem | null }> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.autoIngestTransaction(data);
+    if (isPcLocalActive()) return api.autoIngestTransaction(data);
     const tx = await this.quickTransaction(data.raw_text);
     return { transaction: tx, matched_alarm: null };
   },
 
   async deleteTransaction(id: number): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.deleteTransaction(id);
       return;
     }
@@ -517,7 +802,7 @@ export const store = {
   },
 
   async listAlarms(): Promise<AlarmItem[]> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.listAlarms();
+    if (isPcLocalActive()) return api.listAlarms();
     const db = loadLocal();
     const rank = (s: AlarmItem['status']) => (s === 'done' || s === 'skipped' ? 1 : 0);
     return [...db.alarms].sort((a, b) => {
@@ -542,7 +827,7 @@ export const store = {
     tx_type?: 'expense' | 'income';
     category?: string;
   }): Promise<AlarmItem> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.createAlarm(data);
+    if (isPcLocalActive()) return api.createAlarm(data);
     const db = loadLocal();
     const startIso = data.remind_at.replace(' ', 'T');
     // 防止重复创建完全相同时间与标题的未完成日程
@@ -588,7 +873,7 @@ export const store = {
     id: number,
     payload?: Parameters<typeof api.completeAlarm>[1],
   ): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.completeAlarm(id, payload);
       return;
     }
@@ -599,16 +884,23 @@ export const store = {
     alarm.completed_at = nowIso();
     const finalAmt = payload?.amount ?? alarm.amount;
     if (finalAmt && finalAmt > 0) {
-      db.transactions.unshift({
+      const cat = payload?.category || alarm.category || '日常';
+      const note = payload?.note || alarm.title;
+      const newTx: Transaction = {
         id: db.nextId++,
         tx_type: alarm.tx_type || 'expense',
         amount: finalAmt,
-        category: payload?.category || alarm.category || '日常',
+        category: cat,
         account: payload?.account || '微信',
-        note: payload?.note || alarm.title,
+        note,
         tx_time: nowIso(),
         linked_alarm_id: alarm.id,
-      });
+        counterparty: inferCounterparty(cat, note),
+        settlement_status: 'settled',
+        related_title: alarm.title,
+      };
+      db.transactions.unshift(newTx);
+      learnRuleFromTransaction(db, newTx);
     }
     if (payload?.grocery_items) {
       payload.grocery_items.forEach((name) => {
@@ -640,7 +932,7 @@ export const store = {
   },
 
   async snoozeAlarm(id: number, minutes?: number): Promise<{ shiftedCount: number }> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.snoozeAlarm(id, minutes);
       return { shiftedCount: 0 };
     }
@@ -694,7 +986,7 @@ export const store = {
   },
 
   async deleteAlarm(id: number): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.deleteAlarm(id);
       return;
     }
@@ -704,7 +996,7 @@ export const store = {
   },
 
   async skipAlarm(id: number): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.deleteAlarm(id);
       return;
     }
@@ -835,19 +1127,19 @@ export const store = {
   },
 
   async clearAlarms(): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) return;
+    if (isPcLocalActive()) return;
     const db = loadLocal();
     db.alarms = [];
     saveLocal(db);
   },
 
   async listPantry(): Promise<PantryItem[]> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.listPantry();
+    if (isPcLocalActive()) return api.listPantry();
     return loadLocal().pantry;
   },
 
   async addPantry(name: string): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.addPantry(name);
       return;
     }
@@ -864,7 +1156,7 @@ export const store = {
   },
 
   async consumePantry(id: number): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.consumePantry(id);
       return;
     }
@@ -901,13 +1193,13 @@ export const store = {
   },
 
   async getProfile(): Promise<UserProfile> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.getProfile();
+    if (isPcLocalActive()) return api.getProfile();
     const p = loadLocal().profile;
     return { ...p, targets: calcTargets(p) };
   },
 
   async updateProfile(data: Omit<UserProfile, 'targets'>): Promise<UserProfile> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.updateProfile(data);
+    if (isPcLocalActive()) return api.updateProfile(data);
     const db = loadLocal();
     db.profile = data;
     saveLocal(db);
@@ -928,7 +1220,7 @@ export const store = {
   },
 
   async getNutritionToday(): Promise<NutritionToday> {
-    if (getRunMode() === 'online' && isCustomBackend()) return api.getNutritionToday();
+    if (isPcLocalActive()) return api.getNutritionToday();
     const db = loadLocal();
     const today = nowIso().slice(0, 10);
     const todayLogs = db.mealLogs.filter((l) => l.logged_at.startsWith(today));
@@ -1006,7 +1298,7 @@ export const store = {
   },
 
   async logMeal(data: Parameters<typeof api.logMeal>[0]): Promise<void> {
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       await api.logMeal(data);
       return;
     }
@@ -1023,7 +1315,7 @@ export const store = {
       logged_at: nowIso(),
     });
     if (data.cost > 0) {
-      db.transactions.unshift({
+      const mealTx: Transaction = {
         id: db.nextId++,
         tx_type: 'expense',
         amount: data.cost,
@@ -1032,56 +1324,40 @@ export const store = {
         note: `${data.meal_slot}: ${data.dish_name}`,
         tx_time: nowIso(),
         linked_alarm_id: null,
-      });
+        counterparty: '外卖平台',
+        settlement_status: 'settled',
+        related_title: data.dish_name,
+      };
+      db.transactions.unshift(mealTx);
+      learnRuleFromTransaction(db, mealTx);
     }
     saveLocal(db);
   },
 
   async getDailyBrief(): Promise<DailyBrief> {
-    if (getRunMode() === 'online') {
-      if (isCustomBackend()) return api.getDailyBrief();
-      try {
-        const db = loadLocal();
-        const nowStr = nowIso();
-        const overdueCount = db.alarms.filter((a) => a.status !== 'done' && a.remind_at <= nowStr).length;
-        const expiringNames = db.pantry
-          .filter((p) => p.days_left !== null && p.days_left !== undefined && p.days_left <= 3)
-          .map((p) => p.name);
-        const month = nowStr.slice(0, 7);
-        const totalExpense = db.transactions
-          .filter((t) => t.tx_type === 'expense' && t.tx_time.startsWith(month))
-          .reduce((s, t) => s + t.amount, 0);
-        const targets = calcTargets(db.profile);
-        const today = nowStr.slice(0, 10);
-        const todayLogs = db.mealLogs.filter((l) => l.logged_at.startsWith(today));
-        const proteinRatio = todayLogs.reduce((s, l) => s + l.protein_g, 0) / Math.max(1, targets.protein_g);
-        const veggieRatio = todayLogs.reduce((s, l) => s + l.veggies_g, 0) / Math.max(1, targets.veggies_g);
-
-        const res = await fetch('https://life-ledger-alarm.vercel.app/api/ai/daily-brief', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            overdueCount,
-            expiringNames,
-            proteinRatio,
-            veggieRatio,
-            totalExpense,
-            budgetLimit: db.budgets[month] ?? null,
-          }),
-        });
-        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-          return (await res.json()) as DailyBrief;
-        }
-      } catch {
-        // 离线或弱网时无缝降级
-      }
+    if (isPcLocalActive()) return api.getDailyBrief();
+    const db = loadLocal();
+    const nowStr = nowIso();
+    const overdueCount = db.alarms.filter((a) => a.status !== 'done' && a.status !== 'skipped' && a.remind_at <= nowStr).length;
+    const expiringCount = db.pantry.filter((p) => p.days_left !== null && p.days_left !== undefined && p.days_left <= 3).length;
+    const mode = getRunMode();
+    const ruleCount = (db.learnedRules || []).length;
+    const insights: string[] = [];
+    if (mode === 'online_ai') {
+      insights.push(`前期在线智能累积模式：已沉淀 ${ruleCount} 条本地习惯规则。`);
+    } else if (mode === 'standalone') {
+      insights.push(`后期纯单机模式：零外网调用，使用本地 ${ruleCount} 条习惯规则秒级响应。`);
+    } else {
+      insights.push('电脑本地版模式：与本机 SQLite 主机联动中。');
     }
+    if (overdueCount > 0) insights.push(`有 ${overdueCount} 项待结算日程等待补充记录。`);
+    if (expiringCount > 0) insights.push(`冰箱有 ${expiringCount} 项食材临期，建议优先消耗。`);
     return {
-      generated_at: nowIso(),
-      mode: 'local-offline',
-      overdue_count: 0,
-      expiring_count: 0,
-      insights: ['当前为本地离线模式，所有数据保存在本机。'],
+      generated_at: nowStr,
+      mode,
+      overdue_count: overdueCount,
+      expiring_count: expiringCount,
+      insights,
     };
   },
 
@@ -1201,7 +1477,7 @@ export const store = {
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {
     const text = rawText.trim();
     if (!text) return { action: 'noop', message: '请输入具体指令或问题' };
-    if (getRunMode() === 'online' && isCustomBackend()) {
+    if (isPcLocalActive()) {
       return api.aiCommand(text);
     }
 
@@ -1210,8 +1486,8 @@ export const store = {
     const now = new Date();
     const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
-    // 0. 若已配置 DeepSeek / 大模型 API Key，优先由具备上下文记忆的原生 Agent 处理
-    if (Capacitor.isNativePlatform()) {
+    // 0. 仅在「前期·在线智能」模式且已配置 API Key 时调用 DeepSeek Agent
+    if (getRunMode() === 'online_ai' && Capacitor.isNativePlatform()) {
       try {
         const llmCfg = await getLlmConfig();
         if (llmCfg.apiKey) {
@@ -1599,6 +1875,9 @@ export interface AiProposalTx {
   category: string;
   account: string;
   note: string;
+  counterparty?: string;
+  settlement_status?: SettlementStatus;
+  related_title?: string;
 }
 
 export interface AiProposalDelete {
@@ -1628,8 +1907,8 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
   const now = new Date();
   const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
-  // 1. 优先尝试 DeepSeek / 大模型 Agent（支持一次性拆解多条任务、记账与删重提案）
-  if (Capacitor.isNativePlatform()) {
+  // 1. 仅在「前期·在线智能」模式尝试 DeepSeek / 大模型 Agent（同时带入已沉淀习惯库）
+  if (getRunMode() === 'online_ai' && Capacitor.isNativePlatform()) {
     try {
       const llmCfg = await getLlmConfig();
       if (llmCfg.apiKey) {
@@ -1645,6 +1924,13 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
           }));
         const todayTx = db.transactions.filter((t) => t.tx_time.startsWith(todayPrefix));
         const pantrySummary = db.pantry.map((p) => `${p.name}(${p.quantity})`).join('、') || '空';
+        const topRules = (db.learnedRules || []).slice(0, 20).map((r) => ({
+          kw: r.keyword,
+          type: r.tx_type,
+          cat: r.category,
+          acc: r.account,
+          cp: r.counterparty || '',
+        }));
         const systemPrompt =
           '你是「小满生活」App 的个人智能 Agent。只输出严格合法的 JSON（不要 markdown 代码块）。\n' +
           'JSON 结构：\n' +
@@ -1652,16 +1938,18 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
           '  "kind": "reply" 或 "actions",\n' +
           '  "summary": "简明中文说明（如回答问题或概括即将执行的操作）",\n' +
           '  "alarms": [{"title":"","description":"","task_type":"general|meal|grocery|bill","remind_at":"YYYY-MM-DDTHH:mm:00","end_at":"YYYY-MM-DDTHH:mm:00"}],\n' +
-          '  "transactions": [{"tx_type":"expense|income","amount":数字,"category":"餐饮|买菜|跑单收入|跑单成本|特产代销|其他","account":"微信|支付宝|信用卡|银行卡","note":""}],\n' +
+          '  "transactions": [{"tx_type":"expense|income","amount":数字,"category":"餐饮|买菜|跑单收入|跑单成本|特产代销|其他","account":"微信|支付宝|信用卡|银行卡","note":"","counterparty":"往来对象如跑单平台/特产客户/特产厂家/菜市场/超市/外卖平台/家人/朋友","settlement_status":"settled|receivable|payable","related_title":"关联日程名可选"}],\n' +
           '  "deleteIds": [数字id]\n' +
           '}\n' +
           '规则：\n' +
           '- 若用户在提问、核对、查询，kind 设为 "reply"，alarms/transactions/deleteIds 留空。\n' +
-          '- 若用户在安排任务或记账，kind 设为 "actions"，拆解出对应的 alarms / transactions / deleteIds 供用户弹窗确认；尽量避开已有未完成日程时间冲突与同餐次重复。';
+          '- 若用户在安排任务或记账，kind 设为 "actions"，拆解出对应的 alarms / transactions / deleteIds 供用户弹窗确认；尽量避开已有未完成日程时间冲突与同餐次重复。\n' +
+          '- 记账时优先参考用户已沉淀的个人习惯规则（keyword -> cat/acc/counterparty）。';
         const userPrompt =
           `当前时间：${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}\n` +
           `今日日程(${todayAlarms.length}项)：${JSON.stringify(todayAlarms)}\n` +
-          `今日收支(${todayTx.length}笔)：${JSON.stringify(todayTx.map((t) => ({ type: t.tx_type, amount: t.amount, cat: t.category, note: t.note })))}\n` +
+          `今日收支(${todayTx.length}笔)：${JSON.stringify(todayTx.map((t) => ({ type: t.tx_type, amount: t.amount, cat: t.category, cp: t.counterparty || '', status: t.settlement_status || 'settled', note: t.note })))}\n` +
+          `已沉淀个人习惯规则(${topRules.length}条)：${JSON.stringify(topRules)}\n` +
           `冰箱库存：${pantrySummary}\n` +
           `用户输入：${text}`;
 
@@ -1688,6 +1976,9 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
               category?: string;
               account?: string;
               note?: string;
+              counterparty?: string;
+              settlement_status?: SettlementStatus;
+              related_title?: string;
             }>;
             deleteIds?: number[];
           };
@@ -1720,14 +2011,24 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
           const transactions: AiProposalTx[] = Array.isArray(parsed.transactions)
             ? parsed.transactions
                 .filter((t) => t && Number(t.amount) > 0)
-                .map((t) => ({
-                  selected: true,
-                  tx_type: t.tx_type === 'income' ? 'income' : 'expense',
-                  amount: Number(t.amount),
-                  category: t.category || '其他',
-                  account: t.account || '微信',
-                  note: t.note || text,
-                }))
+                .map((t) => {
+                  const cat = t.category || '其他';
+                  const noteStr = t.note || text;
+                  return {
+                    selected: true,
+                    tx_type: t.tx_type === 'income' ? 'income' : 'expense',
+                    amount: Number(t.amount),
+                    category: cat,
+                    account: t.account || '微信',
+                    note: noteStr,
+                    counterparty: t.counterparty || inferCounterparty(cat, noteStr),
+                    settlement_status:
+                      t.settlement_status === 'receivable' || t.settlement_status === 'payable'
+                        ? t.settlement_status
+                        : 'settled',
+                    related_title: t.related_title || '',
+                  };
+                })
             : [];
 
           const deleteSet = new Set((parsed.deleteIds || []).map((n) => Number(n)));
@@ -1784,43 +2085,66 @@ export async function previewAiCommand(rawText: string): Promise<AiProposal> {
   }
 
   const isExpenseOrIncome =
-    /(花了|消费|支出|付了|赚了|收入|入账|收款|买菜花了)/.test(text) ||
+    /(花了|消费|支出|付了|赚了|收入|入账|收款|买菜花了|欠我|我欠|待收|待付|垫付)/.test(text) ||
     (/^\D*\d+(?:\.\d{1,2})?\D*$/.test(text) && !/(点|分|提醒|闹钟|闹铃|吃饭|买菜|跑单|开会|起床)/.test(text));
   if (isExpenseOrIncome) {
     const match = text.match(/(\d+(?:\.\d{1,2})?)/);
     if (match) {
       const amount = Number(match[1]);
-      const isIncome =
-        /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金)/.test(text) &&
-        !/(加油|充电|花了|支出|成本|买)/.test(text);
+      const matchedRule = matchLearnedTxRule(db.learnedRules || [], text);
+      const isIncome = matchedRule?.tx_type
+        ? matchedRule.tx_type === 'income'
+        : /(工资|收入|报销|赚了|收款|奖金|跑单|代销|代发|利润|佣金|欠我|待收)/.test(text) &&
+          !/(加油|充电|花了|支出|成本|买|我欠|待付)/.test(text);
       const account = text.includes('支付宝')
         ? '支付宝'
         : text.includes('信用卡')
           ? '信用卡'
           : text.includes('银行卡')
             ? '银行卡'
-            : '微信';
-      const category = isIncome
-        ? text.includes('跑单')
-          ? '跑单收入'
-          : /(代销|特产|代发)/.test(text)
-            ? '特产代销'
-            : '其他收入'
-        : /(加油|充电|保养)/.test(text)
-          ? '跑单成本'
-          : text.includes('买菜')
-            ? '买菜'
-            : /(饭|外卖|吃)/.test(text)
-              ? '餐饮'
-              : text.includes('车')
-                ? '交通'
-                : '其他';
+            : matchedRule?.account || '微信';
+      const category =
+        matchedRule?.category ||
+        (isIncome
+          ? text.includes('跑单')
+            ? '跑单收入'
+            : /(代销|特产|代发)/.test(text)
+              ? '特产代销'
+              : '其他收入'
+          : /(加油|充电|保养)/.test(text)
+            ? '跑单成本'
+            : text.includes('买菜')
+              ? '买菜'
+              : /(饭|外卖|吃)/.test(text)
+                ? '餐饮'
+                : text.includes('车')
+                  ? '交通'
+                  : '其他');
+      const settlement_status: SettlementStatus = /(欠我|待收|赊账|垫付)/.test(text)
+        ? 'receivable'
+        : /(我欠|待付|赊购|未付)/.test(text)
+          ? 'payable'
+          : 'settled';
+      const counterparty = matchedRule?.counterparty || inferCounterparty(category, text);
       return {
         kind: 'actions',
         source: 'local',
-        summary: '识别到一笔记账操作，请核对后确认记入账本：',
+        summary: matchedRule
+          ? `已命中本地沉淀习惯「${matchedRule.keyword}」（纯离线零费用），请核对后确认：`
+          : '识别到一笔记账操作，请核对后确认记入账本：',
         alarms: [],
-        transactions: [{ selected: true, tx_type: isIncome ? 'income' : 'expense', amount, category, account, note: text }],
+        transactions: [
+          {
+            selected: true,
+            tx_type: isIncome ? 'income' : 'expense',
+            amount,
+            category,
+            account,
+            note: text,
+            counterparty,
+            settlement_status,
+          },
+        ],
         deletes: [],
       };
     }
@@ -1905,6 +2229,9 @@ export async function applyAiProposal(proposal: AiProposal): Promise<string> {
       category: t.category,
       account: t.account,
       note: t.note,
+      counterparty: t.counterparty,
+      settlement_status: t.settlement_status,
+      related_title: t.related_title,
     });
     addedTx += 1;
   }

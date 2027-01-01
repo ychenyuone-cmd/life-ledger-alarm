@@ -180,6 +180,43 @@ class TestLifeLedgerAlarm(unittest.TestCase):
         self.assertEqual(res_cmd4.json()["transaction"]["tx_type"], "income")
         self.assertEqual(res_cmd4.json()["transaction"]["category"], "特产代销")
 
+        # 13. 验证账本相互信息（往来方/待收结清/关联日程）与电脑本地版快照同步
+        res_cp = self.client.post(
+            "/api/transactions",
+            json={
+                "tx_type": "income",
+                "amount": 260,
+                "category": "特产代销",
+                "account": "微信",
+                "note": "羊肉干两箱待打款",
+                "counterparty": "王老板",
+                "settlement_status": "receivable",
+                "related_title": "特产代销核对订单发厂家",
+            },
+        )
+        self.assertEqual(res_cp.status_code, 200)
+        cp_tx = res_cp.json()
+        self.assertEqual(cp_tx["counterparty"], "王老板")
+        self.assertEqual(cp_tx["settlement_status"], "receivable")
+        self.assertEqual(cp_tx["related_title"], "特产代销核对订单发厂家")
+
+        res_settle = self.client.patch(
+            f"/api/transactions/{cp_tx['id']}",
+            json={"settlement_status": "settled"},
+        )
+        self.assertEqual(res_settle.status_code, 200)
+        self.assertEqual(res_settle.json()["settlement_status"], "settled")
+
+        snap_json = '{"nextId":2,"transactions":[],"alarms":[],"learnedRules":[{"id":"r1","keyword":"王老板","kind":"tx","category":"特产代销","hit_count":3,"updated_at":"2027-01-01T12:00:00"}]}'
+        res_up = self.client.post("/api/sync/snapshot", json={"payload_json": snap_json})
+        self.assertEqual(res_up.status_code, 200)
+        self.assertTrue(res_up.json()["ok"])
+
+        res_down = self.client.get("/api/sync/snapshot")
+        self.assertEqual(res_down.status_code, 200)
+        self.assertTrue(res_down.json()["ok"])
+        self.assertEqual(res_down.json()["payload_json"], snap_json)
+
 
 if __name__ == "__main__":
     unittest.main()

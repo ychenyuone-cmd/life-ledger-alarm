@@ -27,6 +27,7 @@ import {
   type MealOption,
   type NutritionToday,
   type PantryItem,
+  type SettlementStatus,
   type TaskType,
   type Transaction,
   type UserProfile,
@@ -38,13 +39,17 @@ import {
   importLocalBackup,
   parseWrapUpSmartText,
   previewAiCommand,
+  pullSnapshotFromPc,
+  pushSnapshotToPc,
   restoreFromNativeVaultIfEmpty,
   setRunMode,
   store,
   syncSettingsSnapshot,
+  testPcConnection,
   type AiProposal,
   type AppRunMode,
   type DailyBrief,
+  type LearnedRule,
 } from './storage';
 import {
   callLlmAgent,
@@ -83,8 +88,9 @@ const COMMON_GROCERIES = ['羊腿肉', '牛腩', '土豆', '番茄', '大葱', '
 const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购物', '住房', '还款'];
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
+const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.2.3';
+const APP_VERSION = 'v2.3.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -145,6 +151,8 @@ export default function App() {
   const [healthSubTab, setHealthSubTab] = useState<'body' | 'fridge'>('body');
   const [txFilterType, setTxFilterType] = useState<'all' | 'income' | 'expense'>('all');
   const [txFilterCat, setTxFilterCat] = useState<string>('all');
+  const [txFilterCounterparty, setTxFilterCounterparty] = useState<string>('all');
+  const [txFilterSettlement, setTxFilterSettlement] = useState<'all' | 'unsettled'>('all');
   const [txSearch, setTxSearch] = useState('');
   const [chartMode, setChartMode] = useState<'expense' | 'income'>('expense');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -153,6 +161,12 @@ export default function App() {
   const [editTxCategory, setEditTxCategory] = useState('');
   const [editTxAccount, setEditTxAccount] = useState('微信');
   const [editTxNote, setEditTxNote] = useState('');
+  const [editTxCounterparty, setEditTxCounterparty] = useState('');
+  const [editTxSettlement, setEditTxSettlement] = useState<SettlementStatus>('settled');
+  const [editTxRelatedTitle, setEditTxRelatedTitle] = useState('');
+  const [learnedRules, setLearnedRules] = useState<LearnedRule[]>([]);
+  const [showRulesList, setShowRulesList] = useState(false);
+  const [pcSyncBusy, setPcSyncBusy] = useState(false);
   const [pinCode, setPinCode] = useState<string>(() => localStorage.getItem('lifeledger_pin_code') || '');
   const [pinLocked, setPinLocked] = useState<boolean>(() => Boolean(localStorage.getItem('lifeledger_pin_code')));
   const [pinInput, setPinInput] = useState('');
@@ -219,6 +233,17 @@ export default function App() {
   const [txCategory, setTxCategory] = useState('餐饮');
   const [txAccount, setTxAccount] = useState('微信');
   const [txNote, setTxNote] = useState('');
+  const [txCounterparty, setTxCounterparty] = useState('');
+  const [txSettlement, setTxSettlement] = useState<SettlementStatus>('settled');
+  const [txRelatedTitle, setTxRelatedTitle] = useState('');
+  const [customCounterparties, setCustomCounterparties] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lifeledger_custom_counterparties');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [customExpenseCats, setCustomExpenseCats] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('lifeledger_custom_expense_cats');
@@ -535,11 +560,12 @@ export default function App() {
           setCustomExpenseCats(JSON.parse(localStorage.getItem('lifeledger_custom_expense_cats') || '[]'));
           setCustomIncomeCats(JSON.parse(localStorage.getItem('lifeledger_custom_income_cats') || '[]'));
           setCustomAccounts(JSON.parse(localStorage.getItem('lifeledger_custom_accounts') || '[]'));
+          setCustomCounterparties(JSON.parse(localStorage.getItem('lifeledger_custom_counterparties') || '[]'));
         } catch {
           // ignore
         }
       }
-      const [sumData, txData, alarmData, nutData, pantryData, profData, briefData] = await Promise.all([
+      const [sumData, txData, alarmData, nutData, pantryData, profData, briefData, rulesData] = await Promise.all([
         store.getSummary(currentMonth),
         store.listTransactions(currentMonth),
         store.listAlarms(),
@@ -547,6 +573,7 @@ export default function App() {
         store.listPantry(),
         store.getProfile(),
         store.getDailyBrief(),
+        store.listLearnedRules(),
       ]);
       setSummary(sumData);
       setTransactions(txData);
@@ -555,6 +582,7 @@ export default function App() {
       setPantry(pantryData);
       setProfile(profData);
       setDailyBrief(briefData);
+      setLearnedRules(rulesData);
       setProfHeight(profData.height_cm);
       setProfWeight(profData.weight_kg);
       setProfTargetWeight(profData.target_weight_kg ?? profData.weight_kg);
@@ -573,10 +601,16 @@ export default function App() {
   }, [currentMonth]);
 
   const toggleRunMode = () => {
-    const next: AppRunMode = runMode === 'online' ? 'local' : 'online';
+    const order: AppRunMode[] = ['online_ai', 'standalone', 'pc_local'];
+    const next = order[(order.indexOf(runMode) + 1) % order.length];
     setRunMode(next);
     setRunModeState(next);
-    showToast(next === 'online' ? '已切换：在线智能模式' : '已切换：本地离线模式');
+    const labelMap: Record<AppRunMode, string> = {
+      online_ai: '前期·在线智能（自动沉淀习惯）',
+      standalone: '后期·纯单机版（零外网）',
+      pc_local: '电脑本地版（主机同步）',
+    };
+    showToast(`已切换：${labelMap[next]}`);
     void refreshAll();
   };
 
@@ -1033,12 +1067,22 @@ export default function App() {
             style={{
               padding: '6px 10px',
               fontSize: 11,
-              background: runMode === 'online' ? 'var(--primary-soft)' : 'var(--green-soft)',
-              color: runMode === 'online' ? 'var(--primary)' : 'var(--green)',
+              background:
+                runMode === 'online_ai'
+                  ? 'var(--primary-soft)'
+                  : runMode === 'standalone'
+                    ? 'var(--green-soft)'
+                    : 'rgba(139, 92, 246, 0.14)',
+              color:
+                runMode === 'online_ai'
+                  ? 'var(--primary)'
+                  : runMode === 'standalone'
+                    ? 'var(--green)'
+                    : '#7c3aed',
             }}
             onClick={toggleRunMode}
           >
-            {runMode === 'online' ? '在线智能' : '本地离线'}
+            {runMode === 'online_ai' ? '在线智能' : runMode === 'standalone' ? '纯单机版' : '电脑本地'}
           </button>
           <button className="btn btn-soft" style={{ padding: 9 }} onClick={() => setDark((d) => !d)}>
             {dark ? <Sun size={16} /> : <Moon size={16} />}
@@ -1253,7 +1297,7 @@ export default function App() {
               <Send size={14} />
             </button>
           </div>
-          {dailyBrief && runMode === 'online' && dailyBrief.insights.length > 0 && (
+          {dailyBrief && dailyBrief.insights.length > 0 && (
             <div
               className="timeline-card"
               style={{
@@ -2415,9 +2459,152 @@ export default function App() {
             ) : null}
           </div>
 
+          {/* 账本相互信息：业务交叉净利、往来对象与应收应付 */}
+          {transactions.length > 0 && (() => {
+            const runInc = transactions
+              .filter((t) => t.tx_type === 'income' && t.category.includes('跑单'))
+              .reduce((s, t) => s + t.amount, 0);
+            const runCost = transactions
+              .filter((t) => t.tx_type === 'expense' && (t.category.includes('跑单') || /(充电|加油|换电)/.test(t.note || '')))
+              .reduce((s, t) => s + t.amount, 0);
+            const agentInc = transactions
+              .filter((t) => t.tx_type === 'income' && /(代销|特产)/.test(t.category))
+              .reduce((s, t) => s + t.amount, 0);
+            const agentCost = transactions
+              .filter((t) => t.tx_type === 'expense' && /(代销|特产|厂家|快递|打包)/.test(`${t.category} ${t.note || ''}`))
+              .reduce((s, t) => s + t.amount, 0);
+            const foodCost = transactions
+              .filter((t) => t.tx_type === 'expense' && /(买菜|餐饮)/.test(t.category))
+              .reduce((s, t) => s + t.amount, 0);
+
+            const receivable = transactions
+              .filter((t) => t.settlement_status === 'receivable')
+              .reduce((s, t) => s + t.amount, 0);
+            const payable = transactions
+              .filter((t) => t.settlement_status === 'payable')
+              .reduce((s, t) => s + t.amount, 0);
+
+            const cpMap = new Map<
+              string,
+              { name: string; inc: number; exp: number; count: number; unsettled: number }
+            >();
+            transactions.forEach((t) => {
+              const name = (t.counterparty || '').trim();
+              if (!name) return;
+              const prev = cpMap.get(name) || { name, inc: 0, exp: 0, count: 0, unsettled: 0 };
+              if (t.tx_type === 'income') prev.inc += t.amount;
+              else prev.exp += t.amount;
+              prev.count += 1;
+              if (t.settlement_status === 'receivable' || t.settlement_status === 'payable') prev.unsettled += 1;
+              cpMap.set(name, prev);
+            });
+            const cpList = Array.from(cpMap.values()).sort((a, b) => b.count - a.count);
+
+            return (
+              <div className="timeline-card" style={{ marginBottom: 14 }}>
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>🤝 往来关系与业务净利</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>收支联动 · 相互信息</span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 10 }}>
+                  <div style={{ background: 'var(--surface-soft)', borderRadius: 12, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>跑单净利</div>
+                    <div
+                      className="num-tabular"
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 800,
+                        marginTop: 2,
+                        color: runInc - runCost >= 0 ? 'var(--green)' : 'var(--red)',
+                      }}
+                    >
+                      ¥{(runInc - runCost).toFixed(0)}
+                    </div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>
+                      收{runInc.toFixed(0)}/本{runCost.toFixed(0)}
+                    </div>
+                  </div>
+                  <div style={{ background: 'var(--surface-soft)', borderRadius: 12, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>特产代销</div>
+                    <div
+                      className="num-tabular"
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 800,
+                        marginTop: 2,
+                        color: agentInc - agentCost >= 0 ? 'var(--green)' : 'var(--red)',
+                      }}
+                    >
+                      ¥{(agentInc - agentCost).toFixed(0)}
+                    </div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>
+                      收{agentInc.toFixed(0)}/本{agentCost.toFixed(0)}
+                    </div>
+                  </div>
+                  <div style={{ background: 'var(--surface-soft)', borderRadius: 12, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>买菜餐饮</div>
+                    <div className="num-tabular" style={{ fontSize: 14, fontWeight: 800, marginTop: 2, color: 'var(--text)' }}>
+                      ¥{foodCost.toFixed(0)}
+                    </div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>本月食费</div>
+                  </div>
+                </div>
+
+                {(receivable > 0 || payable > 0) && (
+                  <div
+                    className="row-between"
+                    style={{
+                      background: 'rgba(234, 88, 12, 0.08)',
+                      border: '1px solid rgba(234, 88, 12, 0.25)',
+                      borderRadius: 10,
+                      padding: '8px 10px',
+                      marginBottom: cpList.length > 0 ? 10 : 0,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() =>
+                      setTxFilterSettlement((prev) => (prev === 'unsettled' ? 'all' : 'unsettled'))
+                    }
+                  >
+                    <span>
+                      {receivable > 0 ? `待收(欠我) ¥${receivable.toFixed(0)} ` : ''}
+                      {payable > 0 ? `· 待付(我欠) ¥${payable.toFixed(0)}` : ''}
+                    </span>
+                    <strong style={{ color: 'var(--orange)', fontSize: 11.5 }}>
+                      {txFilterSettlement === 'unsettled' ? '显示全部' : '只看待结清'}
+                    </strong>
+                  </div>
+                )}
+
+                {cpList.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {cpList.map((cp) => {
+                      const active = txFilterCounterparty === cp.name;
+                      const net = cp.inc - cp.exp;
+                      return (
+                        <button
+                          key={cp.name}
+                          className={`chip ${active ? 'selected' : ''}`}
+                          style={{ fontSize: 11, padding: '5px 10px' }}
+                          onClick={() =>
+                            setTxFilterCounterparty((prev) => (prev === cp.name ? 'all' : cp.name))
+                          }
+                        >
+                          @{cp.name} · {net >= 0 ? `+¥${net.toFixed(0)}` : `-¥${Math.abs(net).toFixed(0)}`}
+                          {cp.unsettled > 0 ? ` (${cp.unsettled}笔待结)` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* 账户收支分布 */}
           {transactions.length > 0 && (() => {
-            const accStats = ACCOUNTS.map((acc) => {
+            const accStats = Array.from(new Set([...ACCOUNTS, ...customAccounts])).map((acc) => {
               const list = transactions.filter((t) => t.account === acc);
               const inc = list.filter((t) => t.tx_type === 'income').reduce((s, t) => s + t.amount, 0);
               const exp = list.filter((t) => t.tx_type === 'expense').reduce((s, t) => s + t.amount, 0);
@@ -2551,7 +2738,20 @@ export default function App() {
             const filteredTx = transactions.filter((t) => {
               if (txFilterType !== 'all' && t.tx_type !== txFilterType) return false;
               if (txFilterCat !== 'all' && t.category !== txFilterCat) return false;
-              if (q && !`${t.category} ${t.note} ${t.account}`.toLowerCase().includes(q)) return false;
+              if (txFilterCounterparty !== 'all' && (t.counterparty || '') !== txFilterCounterparty) return false;
+              if (
+                txFilterSettlement === 'unsettled' &&
+                t.settlement_status !== 'receivable' &&
+                t.settlement_status !== 'payable'
+              )
+                return false;
+              if (
+                q &&
+                !`${t.category} ${t.note} ${t.account} ${t.counterparty || ''} ${t.related_title || ''}`
+                  .toLowerCase()
+                  .includes(q)
+              )
+                return false;
               return true;
             });
             const filteredSum = filteredTx.reduce(
@@ -2573,7 +2773,7 @@ export default function App() {
                 <input
                   className="input"
                   style={{ marginTop: 0, marginBottom: 8 }}
-                  placeholder="搜索账单（输入分类、备注或账户）"
+                  placeholder="搜索账单（分类、备注、账户、往来对象或关联日程）"
                   value={txSearch}
                   onChange={(e) => setTxSearch(e.target.value)}
                 />
@@ -2593,6 +2793,24 @@ export default function App() {
                       {label}
                     </button>
                   ))}
+                  <button
+                    className={`chip ${txFilterSettlement === 'unsettled' ? 'selected' : ''}`}
+                    style={{ fontSize: 11.5 }}
+                    onClick={() =>
+                      setTxFilterSettlement((prev) => (prev === 'unsettled' ? 'all' : 'unsettled'))
+                    }
+                  >
+                    待结清
+                  </button>
+                  {txFilterCounterparty !== 'all' && (
+                    <button
+                      className="chip selected"
+                      style={{ fontSize: 11.5 }}
+                      onClick={() => setTxFilterCounterparty('all')}
+                    >
+                      @{txFilterCounterparty} ×
+                    </button>
+                  )}
                   {cats.map((c) => (
                     <button
                       key={c}
@@ -2640,21 +2858,64 @@ export default function App() {
                                   setEditTxCategory(tx.category);
                                   setEditTxAccount(tx.account || '微信');
                                   setEditTxNote(tx.note || '');
+                                  setEditTxCounterparty(tx.counterparty || '');
+                                  setEditTxSettlement(tx.settlement_status || 'settled');
+                                  setEditTxRelatedTitle(tx.related_title || '');
                                 }}
                               >
-                                <div>
-                                  <div style={{ fontWeight: 600, fontSize: 14.5 }}>
-                                    {tx.category}
-                                    <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}>
+                                <div style={{ flex: 1, paddingRight: 8 }}>
+                                  <div style={{ fontWeight: 600, fontSize: 14.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                                    <span>{tx.category}</span>
+                                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>
                                       [{tx.account}]
                                     </span>
+                                    {tx.counterparty && (
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          padding: '1px 6px',
+                                          borderRadius: 999,
+                                          background: 'var(--primary-soft)',
+                                          color: 'var(--primary)',
+                                        }}
+                                      >
+                                        @{tx.counterparty}
+                                      </span>
+                                    )}
+                                    {tx.settlement_status === 'receivable' && (
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          padding: '1px 6px',
+                                          borderRadius: 999,
+                                          background: 'rgba(16, 185, 129, 0.14)',
+                                          color: 'var(--green)',
+                                        }}
+                                      >
+                                        待收
+                                      </span>
+                                    )}
+                                    {tx.settlement_status === 'payable' && (
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          padding: '1px 6px',
+                                          borderRadius: 999,
+                                          background: 'rgba(234, 88, 12, 0.14)',
+                                          color: 'var(--orange)',
+                                        }}
+                                      >
+                                        待付
+                                      </span>
+                                    )}
                                   </div>
                                   <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 3 }}>
                                     {tx.tx_time.slice(11, 16)}
+                                    {tx.related_title ? ` · 🔗 ${tx.related_title}` : ''}
                                     {tx.note ? ` · ${tx.note}` : ''}
                                   </div>
                                 </div>
-                                <div className="row-between" onClick={(e) => e.stopPropagation()}>
+                                <div className="row-between" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
                                   <strong
                                     style={{
                                       fontSize: 15.5,
@@ -2663,10 +2924,33 @@ export default function App() {
                                   >
                                     {tx.tx_type === 'expense' ? '-' : '+'}¥{tx.amount.toFixed(2)}
                                   </strong>
+                                  {(tx.settlement_status === 'receivable' || tx.settlement_status === 'payable') && (
+                                    <button
+                                      className="btn btn-green"
+                                      style={{ padding: '4px 8px', fontSize: 11 }}
+                                      onClick={() =>
+                                        void store
+                                          .updateTransaction(tx.id, { settlement_status: 'settled' })
+                                          .then(() => {
+                                            showToast('已标记为结清');
+                                            void refreshAll();
+                                          })
+                                      }
+                                    >
+                                      结清
+                                    </button>
+                                  )}
                                   <button
                                     className="btn btn-soft"
                                     style={{ padding: 6 }}
-                                    onClick={() => void store.deleteTransaction(tx.id).then(refreshAll)}
+                                    onClick={() => {
+                                      if (window.confirm(`确定删除这笔「${tx.category} ¥${tx.amount}」吗？`)) {
+                                        void store.deleteTransaction(tx.id).then(() => {
+                                          showToast('已删除账单');
+                                          void refreshAll();
+                                        });
+                                      }
+                                    }}
                                   >
                                     <Trash2 size={13} />
                                   </button>
@@ -3335,59 +3619,185 @@ export default function App() {
           </div>
 
           <div className="timeline-card">
-            <div
-              className="row-between"
-              style={{ cursor: 'pointer' }}
-              onClick={() => setShowAdvancedConn((s) => !s)}
-            >
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)' }}>
-                高级连接设置（电脑同步/开发调试）
+            <div className="row-between" style={{ marginBottom: 4 }}>
+              <span style={{ fontSize: 14.5, fontWeight: 700 }}>
+                运行阶段与架构演进
               </span>
-              <span style={{ fontSize: 12, color: 'var(--primary)' }}>
-                {showAdvancedConn ? '收起' : '展开'}
+              <span className="pill pill-muted" style={{ fontSize: 11 }}>
+                {runMode === 'online_ai' ? '前期调试累积' : runMode === 'standalone' ? '纯单机离线' : '电脑本地联动'}
               </span>
             </div>
-            {showAdvancedConn && (
-              <div style={{ marginTop: 12 }}>
-                <div className="chip-group" style={{ marginTop: 0 }}>
-                  <button
-                    className={`chip ${runMode === 'online' ? 'selected' : ''}`}
-                    onClick={() => {
-                      setRunMode('online');
-                      setRunModeState('online');
-                      void refreshAll();
-                    }}
-                  >
-                    云端在线模式
-                  </button>
-                  <button
-                    className={`chip ${runMode === 'local' ? 'selected' : ''}`}
-                    onClick={() => {
-                      setRunMode('local');
-                      setRunModeState('local');
-                      void refreshAll();
-                    }}
-                  >
-                    纯本地模式
-                  </button>
-                </div>
-                <input
-                  className="input"
-                  placeholder="可选：自定义电脑后端地址"
-                  value={serverInput}
-                  onChange={(e) => setServerInput(e.target.value)}
-                />
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>
+              前期用「在线智能」配合 DeepSeek 不断把你的记账分类和往来关系沉淀为本地习惯；后期一键切到「纯单机版」或「电脑本地版」，零费用离线稳定运行。
+            </div>
+            <div className="chip-group" style={{ marginTop: 0, marginBottom: 10 }}>
+              {(
+                [
+                  ['online_ai', '前期·在线智能'],
+                  ['standalone', '后期·纯单机版'],
+                  ['pc_local', '电脑本地版'],
+                ] as Array<[AppRunMode, string]>
+              ).map(([modeKey, label]) => (
                 <button
-                  className="btn btn-soft"
-                  style={{ width: '100%', marginTop: 8 }}
+                  key={modeKey}
+                  className={`chip ${runMode === modeKey ? 'selected' : ''}`}
                   onClick={() => {
-                    setApiBase(serverInput);
-                    syncSettingsSnapshot();
-                    showToast('连接配置已保存');
+                    setRunMode(modeKey);
+                    setRunModeState(modeKey);
+                    showToast(`已切换为「${label}」`);
                     void refreshAll();
                   }}
                 >
-                  保存连接地址
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              style={{
+                background: 'var(--surface-soft)',
+                borderRadius: 12,
+                padding: '10px 12px',
+                marginBottom: 10,
+              }}
+            >
+              <div className="row-between">
+                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  🧠 已沉淀个人习惯库 ({learnedRules.length} 条)
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '4px 9px', fontSize: 11 }}
+                    onClick={() => {
+                      const kw = window.prompt('输入常出现的关键词（如：换电 / 羊腿肉 / 张三）：')?.trim();
+                      if (!kw) return;
+                      const cat = window.prompt(`关键词「${kw}」默认归入哪个分类？`, '跑单成本')?.trim() || '其他';
+                      const cp = window.prompt(`关联往来对象（可留空，如：跑单平台 / 特产客户）：`, '')?.trim() || '';
+                      const isInc = window.confirm('这是「收入」规则吗？（取消则按「支出」规则保存）');
+                      store.addLearnedRule({
+                        keyword: kw,
+                        tx_type: isInc ? 'income' : 'expense',
+                        category: cat,
+                        counterparty: cp || undefined,
+                      });
+                      showToast(`已添加本地习惯「${kw} → ${cat}」`);
+                      void refreshAll();
+                    }}
+                  >
+                    + 教一条
+                  </button>
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '4px 9px', fontSize: 11 }}
+                    onClick={() => setShowRulesList((s) => !s)}
+                  >
+                    {showRulesList ? '收起' : '查看'}
+                  </button>
+                </div>
+              </div>
+              {showRulesList && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {learnedRules.length === 0 ? (
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      平时记账或使用在线智能确认后，系统会自动沉淀你的专属分类与往来习惯。
+                    </div>
+                  ) : (
+                    learnedRules.map((r) => (
+                      <div key={r.id} className="row-between" style={{ fontSize: 11.5, padding: '4px 0', borderTop: '1px solid var(--border)' }}>
+                        <span>
+                          <strong>{r.keyword}</strong> → {r.tx_type === 'income' ? '收' : '支'}·{r.category}
+                          {r.counterparty ? ` @${r.counterparty}` : ''}
+                          <span style={{ color: 'var(--muted)' }}> (命中{r.hit_count}次)</span>
+                        </span>
+                        <button
+                          className="btn btn-soft"
+                          style={{ padding: '2px 7px', fontSize: 10.5, color: 'var(--danger)' }}
+                          onClick={() => {
+                            store.deleteLearnedRule(r.id);
+                            void refreshAll();
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div
+              className="row-between"
+              style={{ cursor: 'pointer', paddingTop: 4 }}
+              onClick={() => setShowAdvancedConn((s) => !s)}
+            >
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--muted)' }}>
+                💻 电脑本地版连接与双向快照同步
+              </span>
+              <span style={{ fontSize: 12, color: 'var(--primary)' }}>
+                {showAdvancedConn || runMode === 'pc_local' ? '收起' : '展开'}
+              </span>
+            </div>
+            {(showAdvancedConn || runMode === 'pc_local') && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 8 }}>
+                  在电脑双击仓库根目录 <code>start_pc_local.bat</code> 即可启动电脑版（浏览器访问 <code>http://127.0.0.1:8000</code>）。手机 USB 连接执行 <code>adb reverse tcp:8000 tcp:8000</code> 后填下方地址即可零暴露极速互传。
+                </div>
+                <input
+                  className="input"
+                  style={{ marginTop: 0 }}
+                  placeholder="http://127.0.0.1:8000 或 HTTPS 隧道地址"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                />
+                <div className="btn-row" style={{ marginTop: 8 }}>
+                  <button
+                    className="btn btn-soft"
+                    style={{ flex: 1, fontSize: 12 }}
+                    disabled={pcSyncBusy}
+                    onClick={async () => {
+                      const target = serverInput.trim() || 'http://127.0.0.1:8000';
+                      setPcSyncBusy(true);
+                      setApiBase(target);
+                      setServerInput(target);
+                      syncSettingsSnapshot();
+                      const res = await testPcConnection(target);
+                      setPcSyncBusy(false);
+                      showToast(res.message);
+                    }}
+                  >
+                    测试连接
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    style={{ flex: 1, fontSize: 12 }}
+                    disabled={pcSyncBusy}
+                    onClick={async () => {
+                      const target = serverInput.trim() || 'http://127.0.0.1:8000';
+                      setPcSyncBusy(true);
+                      const res = await pushSnapshotToPc(target);
+                      setPcSyncBusy(false);
+                      showToast(res.message);
+                    }}
+                  >
+                    上传到电脑
+                  </button>
+                </div>
+                <button
+                  className="btn btn-green"
+                  style={{ width: '100%', marginTop: 8, fontSize: 12 }}
+                  disabled={pcSyncBusy}
+                  onClick={async () => {
+                    const target = serverInput.trim() || 'http://127.0.0.1:8000';
+                    setPcSyncBusy(true);
+                    const res = await pullSnapshotFromPc(target);
+                    setPcSyncBusy(false);
+                    showToast(res.message);
+                    if (res.ok) void refreshAll();
+                  }}
+                >
+                  从电脑拉取恢复（含历史设置与习惯库）
                 </button>
               </div>
             )}
@@ -4844,6 +5254,78 @@ export default function App() {
                 + 新增账户
               </button>
             </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10, marginBottom: 2 }}>往来对象（相互信息）</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              <button
+                className={`chip ${txCounterparty === '' ? 'selected' : ''}`}
+                onClick={() => setTxCounterparty('')}
+              >
+                自动推断
+              </button>
+              {Array.from(new Set([...DEFAULT_COUNTERPARTIES, ...customCounterparties])).map((cp) => (
+                <button
+                  key={cp}
+                  className={`chip ${txCounterparty === cp ? 'selected' : ''}`}
+                  onClick={() => setTxCounterparty(cp)}
+                >
+                  {cp}
+                </button>
+              ))}
+              <button
+                className="chip"
+                style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
+                onClick={() => {
+                  const cp = window.prompt('新增往来对象名称（例如：王老板 / 牧场厂家）：')?.trim();
+                  if (!cp) return;
+                  const next = Array.from(new Set([...customCounterparties, cp]));
+                  setCustomCounterparties(next);
+                  localStorage.setItem('lifeledger_custom_counterparties', JSON.stringify(next));
+                  setTxCounterparty(cp);
+                  syncSettingsSnapshot();
+                  showToast(`已新增往来对象「${cp}」`);
+                }}
+              >
+                + 新增对象
+              </button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10, marginBottom: 2 }}>结算状态</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {(
+                [
+                  ['settled', '已结清'],
+                  ['receivable', '待收(欠我)'],
+                  ['payable', '待付(我欠)'],
+                ] as Array<[SettlementStatus, string]>
+              ).map(([st, label]) => (
+                <button
+                  key={st}
+                  className={`chip ${txSettlement === st ? 'selected' : ''}`}
+                  onClick={() => setTxSettlement(st)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              className="input"
+              placeholder="关联日程/项目（可选，如：晚高峰跑单）"
+              value={txRelatedTitle}
+              onChange={(e) => setTxRelatedTitle(e.target.value)}
+            />
+            {alarms.length > 0 && (
+              <div className="chip-group" style={{ marginTop: 6 }}>
+                {alarms.slice(0, 4).map((al) => (
+                  <button
+                    key={al.id}
+                    className={`chip ${txRelatedTitle === al.title ? 'selected' : ''}`}
+                    style={{ fontSize: 11, padding: '4px 8px' }}
+                    onClick={() => setTxRelatedTitle(al.title)}
+                  >
+                    {al.title.slice(0, 12)}
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               className="input"
               placeholder="备注（可选）"
@@ -4864,12 +5346,18 @@ export default function App() {
                       category: txCategory,
                       account: txAccount,
                       note: txNote,
+                      counterparty: txCounterparty,
+                      settlement_status: txSettlement,
+                      related_title: txRelatedTitle,
                     })
                     .then(() => {
                       setTxAmount('');
                       setTxNote('');
+                      setTxCounterparty('');
+                      setTxSettlement('settled');
+                      setTxRelatedTitle('');
                       setShowAddTx(false);
-                      showToast('已记入账本');
+                      showToast('已记入账本并沉淀习惯');
                       void refreshAll();
                     });
                 }}
@@ -4910,7 +5398,12 @@ export default function App() {
               onChange={(e) => setEditTxAmount(e.target.value)}
             />
             <div className="chip-group">
-              {(editTxType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
+              {Array.from(
+                new Set([
+                  ...(editTxType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES),
+                  ...(editTxType === 'expense' ? customExpenseCats : customIncomeCats),
+                ]),
+              ).map((c) => (
                 <button
                   key={c}
                   className={`chip ${editTxCategory === c ? 'selected' : ''}`}
@@ -4921,7 +5414,7 @@ export default function App() {
               ))}
             </div>
             <div className="chip-group">
-              {ACCOUNTS.map((a) => (
+              {Array.from(new Set([...ACCOUNTS, ...customAccounts])).map((a) => (
                 <button
                   key={a}
                   className={`chip ${editTxAccount === a ? 'selected' : ''}`}
@@ -4931,6 +5424,41 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 8, marginBottom: 2 }}>往来对象与结算状态</div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {Array.from(new Set([...DEFAULT_COUNTERPARTIES, ...customCounterparties])).map((cp) => (
+                <button
+                  key={cp}
+                  className={`chip ${editTxCounterparty === cp ? 'selected' : ''}`}
+                  onClick={() => setEditTxCounterparty(cp)}
+                >
+                  {cp}
+                </button>
+              ))}
+            </div>
+            <div className="chip-group" style={{ marginTop: 4 }}>
+              {(
+                [
+                  ['settled', '已结清'],
+                  ['receivable', '待收(欠我)'],
+                  ['payable', '待付(我欠)'],
+                ] as Array<[SettlementStatus, string]>
+              ).map(([st, label]) => (
+                <button
+                  key={st}
+                  className={`chip ${editTxSettlement === st ? 'selected' : ''}`}
+                  onClick={() => setEditTxSettlement(st)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              className="input"
+              placeholder="关联日程/项目（可选）"
+              value={editTxRelatedTitle}
+              onChange={(e) => setEditTxRelatedTitle(e.target.value)}
+            />
             <input
               className="input"
               placeholder="备注"
@@ -4951,10 +5479,13 @@ export default function App() {
                       category: editTxCategory,
                       account: editTxAccount,
                       note: editTxNote,
+                      counterparty: editTxCounterparty,
+                      settlement_status: editTxSettlement,
+                      related_title: editTxRelatedTitle,
                     })
                     .then(() => {
                       setEditingTx(null);
-                      showToast('账单已修改');
+                      showToast('账单与往来信息已更新');
                       void refreshAll();
                     });
                 }}
@@ -5082,6 +5613,12 @@ export default function App() {
                       />
                       <span>
                         {t.tx_type === 'income' ? '收入' : '支出'} · {t.category}（{t.account}）
+                        {t.counterparty ? ` @${t.counterparty}` : ''}
+                        {t.settlement_status === 'receivable'
+                          ? ' · 待收'
+                          : t.settlement_status === 'payable'
+                            ? ' · 待付'
+                            : ''}
                       </span>
                     </span>
                     <strong style={{ color: t.tx_type === 'income' ? 'var(--green)' : 'var(--danger)' }}>

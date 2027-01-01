@@ -1,3 +1,5 @@
+export type SettlementStatus = 'settled' | 'receivable' | 'payable';
+
 export interface Transaction {
   id: number;
   tx_type: 'expense' | 'income';
@@ -7,6 +9,9 @@ export interface Transaction {
   note: string;
   tx_time: string;
   linked_alarm_id: number | null;
+  counterparty?: string;
+  settlement_status?: SettlementStatus;
+  related_title?: string;
 }
 
 export interface LedgerSummary {
@@ -178,10 +183,26 @@ export const api = {
     account?: string;
     note?: string;
     tx_time?: string;
+    counterparty?: string;
+    settlement_status?: SettlementStatus;
+    related_title?: string;
   }) =>
     request<Transaction>('/api/transactions', {
       method: 'POST',
       body: JSON.stringify(data),
+    }),
+  updateTransaction: (
+    id: number,
+    patch: Partial<
+      Pick<
+        Transaction,
+        'tx_type' | 'amount' | 'category' | 'account' | 'note' | 'counterparty' | 'settlement_status' | 'related_title'
+      >
+    >,
+  ) =>
+    request<Transaction>(`/api/transactions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
   quickTransaction: (text: string) =>
     request<Transaction>('/api/transactions/quick', {
