@@ -70,7 +70,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v1.0.3';
+const APP_VERSION = 'v1.0.4';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -128,6 +128,7 @@ export default function App() {
   const [waterMl, setWaterMl] = useState(() => store.getWaterToday());
   const [weightLogs, setWeightLogs] = useState(() => store.listWeightLogs());
   const [timelineCategory, setTimelineCategory] = useState<'all' | 'routine' | 'work' | 'food'>('all');
+  const [healthSubTab, setHealthSubTab] = useState<'body' | 'fridge'>('body');
   const [txFilterType, setTxFilterType] = useState<'all' | 'income' | 'expense'>('all');
   const [txFilterCat, setTxFilterCat] = useState<string>('all');
   const [txSearch, setTxSearch] = useState('');
@@ -1565,9 +1566,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Tab 2: 个人健康中心（体态目标 / 饮水打卡 / 营养膳食 / 库存采购） */}
+      {/* Tab 2: 个人健康（身体需求/小知识） vs 我的冰箱（食材存放/采购） */}
       {tab === 'nutrition' && (
         <div>
+          <div className="chip-group" style={{ marginTop: 0, marginBottom: 12 }}>
+            <button
+              className={`chip ${healthSubTab === 'body' ? 'selected' : ''}`}
+              style={{ flex: 1, textAlign: 'center', fontWeight: 700 }}
+              onClick={() => setHealthSubTab('body')}
+            >
+              ❤️ 身体需求与小知识
+            </button>
+            <button
+              className={`chip ${healthSubTab === 'fridge' ? 'selected' : ''}`}
+              style={{ flex: 1, textAlign: 'center', fontWeight: 700 }}
+              onClick={() => setHealthSubTab('fridge')}
+            >
+              🧊 我的冰箱 ({pantry.length})
+            </button>
+          </div>
+
+          {healthSubTab === 'body' && (
+            <>
           <div className="hero-card">
             <div className="row-between">
               <div style={{ flex: 1 }}>
@@ -1776,9 +1796,39 @@ export default function App() {
             })}
           </div>
 
-          <div className="section-header">
+          {/* 身体需求与健康小知识 */}
+          <div className="timeline-card" style={{ marginBottom: 14, background: 'var(--primary-soft)', borderColor: 'rgba(37, 99, 235, 0.22)' }}>
+            <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--primary)', marginBottom: 8 }}>
+              💡 今日身体需求与健康小知识
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text)', lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div>
+                • <strong>当前身体需求</strong>：今日还需补充约{' '}
+                {Math.max(0, (nutrition?.targets.calories ?? 2000) - (nutrition?.totals.calories ?? 0))} kcal 热量、
+                {Math.max(0, Math.round((nutrition?.targets.protein_g ?? 75) - (nutrition?.totals.protein_g ?? 0)))}g 优质蛋白、
+                {Math.max(0, (profile?.targets?.water_ml ?? 2000) - waterMl)}ml 饮水。
+              </div>
+              <div>
+                • <strong>外勤跑单护膝补水</strong>：跑单途中每小时饮水 150~200ml，避免长时间憋尿或空腹饮用冰水；晚间收工后可拉伸小腿与腰背 5 分钟。
+              </div>
+              <div>
+                • <strong>{profile?.goal === 'lose' ? '减脂饮食贴士' : profile?.goal === 'gain' ? '增肌饮食贴士' : '均衡作息贴士'}</strong>：
+                {profile?.goal === 'lose'
+                  ? '晚餐减少精制主食，优先清瘦牛羊肉、鸡蛋与绿叶蔬菜，睡前 3 小时不再进食。'
+                  : profile?.goal === 'gain'
+                    ? '运动或重体力时段后 1 小时内补充足量蛋白质（鸡蛋/牛肉/牛奶）与碳水，助力肌肉恢复。'
+                    : '保持三餐规律进食，少油少盐，每天蔬菜摄入不少于 400g，维持稳定代谢节律。'}
+              </div>
+            </div>
+          </div>
+            </>
+          )}
+
+          {healthSubTab === 'fridge' && (
+            <>
+          <div className="section-header" style={{ marginTop: 0 }}>
             <span className="section-title">
-              <ChefHat size={17} color="var(--orange)" /> 今日饮食推荐
+              <ChefHat size={17} color="var(--orange)" /> 关联冰箱推荐菜谱
             </span>
           </div>
           <div className="timeline-wrapper">
@@ -2143,6 +2193,8 @@ export default function App() {
               </div>
             );
           })()}
+            </>
+          )}
         </div>
       )}
 

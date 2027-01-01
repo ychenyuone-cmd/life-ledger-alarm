@@ -1,6 +1,6 @@
 {
-  "webVersion": "v1.0.3",
+  "webVersion": "v1.0.4",
   "apkVersion": "2.0.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "修复 2.0.1/v1.0.3：消除原生与Web双层响铃(点一次即取消)、时间轴完整展示已延迟日程与状态标识、提高守护通道优先级显示状态栏⏰图标"
+  "notes": "升级 v1.0.4：拆分「身体需求与小知识」与「我的冰箱」，个人健康专注体态与健康知识，冰箱模块专注食材存放与采购"
 }
