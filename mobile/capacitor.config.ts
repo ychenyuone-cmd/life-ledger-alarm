@@ -7,7 +7,6 @@ const config: CapacitorConfig = {
   server: {
     url: 'https://life-ledger-alarm.vercel.app',
     androidScheme: 'https',
-    cleartext: true,
   },
   plugins: {
     LocalNotifications: {

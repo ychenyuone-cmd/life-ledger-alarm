@@ -70,9 +70,18 @@ public class PaymentNotificationService extends NotificationListenerService {
             return;
         }
 
+        String cleanBase = apiBase.trim().replaceAll("/+$", "");
+        // 安全校验：仅允许 HTTPS 加密地址或内网局域网地址，防止支付通知被明文劫持
+        if (!(cleanBase.startsWith("https://")
+                || cleanBase.startsWith("http://192.168.")
+                || cleanBase.startsWith("http://10.")
+                || cleanBase.startsWith("http://127.0.0.1"))) {
+            return;
+        }
+
         executor.execute(() -> {
             try {
-                URL url = new URL(apiBase.replaceAll("/+$", "") + "/api/transactions/auto-ingest");
+                URL url = new URL(cleanBase + "/api/transactions/auto-ingest");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");

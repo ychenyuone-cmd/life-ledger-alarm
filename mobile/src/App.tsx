@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.13';
+const APP_VERSION = 'v0.9.14';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -125,6 +125,13 @@ export default function App() {
   const [ringtoneHasNative, setRingtoneHasNative] = useState(true);
   const [guardInfo, setGuardInfo] = useState<ScheduledAlarmGuardInfo>({ count: 0 });
   const [waterMl, setWaterMl] = useState(() => store.getWaterToday());
+  const [weightLogs, setWeightLogs] = useState(() => store.listWeightLogs());
+  const [timelineCategory, setTimelineCategory] = useState<'all' | 'routine' | 'work' | 'food'>('all');
+  const [txFilterType, setTxFilterType] = useState<'all' | 'income' | 'expense'>('all');
+  const [txFilterCat, setTxFilterCat] = useState<string>('all');
+  const [pinCode, setPinCode] = useState<string>(() => localStorage.getItem('lifeledger_pin_code') || '');
+  const [pinLocked, setPinLocked] = useState<boolean>(() => Boolean(localStorage.getItem('lifeledger_pin_code')));
+  const [pinInput, setPinInput] = useState('');
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
   const [remoteVer, setRemoteVer] = useState<{
     webVersion: string;
@@ -683,15 +690,27 @@ export default function App() {
 
     const filtered = alarms.filter((a) => {
       const d = a.remind_at.slice(0, 10);
-      if (timelineFilter === 'today') return d === todayStr;
-      if (timelineFilter === 'tomorrow') return d === tomStr;
+      if (timelineFilter === 'today' && d !== todayStr) return false;
+      if (timelineFilter === 'tomorrow' && d !== tomStr) return false;
+      if (timelineCategory === 'work') {
+        return a.task_type === 'bill' || /跑单|代销|特产|发货/.test(a.title);
+      }
+      if (timelineCategory === 'food') {
+        return a.task_type === 'grocery' || a.task_type === 'meal' || /买菜|吃饭|做饭/.test(a.title);
+      }
+      if (timelineCategory === 'routine') {
+        return (
+          a.task_type === 'general' &&
+          !/跑单|代销|特产|发货|买菜|吃饭|做饭/.test(a.title)
+        );
+      }
       return true;
     });
     return {
       activeAlarms: filtered.filter((a) => a.status === 'pending' || a.status === 'snoozed'),
       finishedAlarms: filtered.filter((a) => a.status === 'done' || a.status === 'skipped'),
     };
-  }, [alarms, timelineFilter]);
+  }, [alarms, timelineFilter, timelineCategory]);
 
   // 找出时间排在当前最前、且已经开始过但还没填结果的上一项任务
   const previousUnfilledAlarm = useMemo(() => {
@@ -733,6 +752,57 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {pinLocked && pinCode ? (
+        <div
+          style={{
+            minHeight: '80vh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: 38, marginBottom: 8 }}>🔒</div>
+          <h2 style={{ margin: '0 0 6px' }}>小满生活隐私锁</h2>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 16 }}>
+            请输入 4 位隐私密码解锁个人日程与账本
+          </div>
+          <input
+            className="input"
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder="输入 4 位数字密码"
+            value={pinInput}
+            onChange={(e) => {
+              const v = e.target.value.replace(/\D/g, '').slice(0, 4);
+              setPinInput(v);
+              if (v === pinCode) {
+                setPinLocked(false);
+                setPinInput('');
+              }
+            }}
+            style={{ maxWidth: 200, textAlign: 'center', fontSize: 20, letterSpacing: 6 }}
+          />
+          <button
+            className="btn btn-primary"
+            style={{ marginTop: 12, width: 200 }}
+            onClick={() => {
+              if (pinInput === pinCode) {
+                setPinLocked(false);
+                setPinInput('');
+              } else {
+                showToast('密码不正确，请重试');
+              }
+            }}
+          >
+            解锁进入
+          </button>
+        </div>
+      ) : (
+        <>
       {toastMsg ? <div className="toast-pill">{toastMsg}</div> : null}
 
       {timerSeconds > 0 && (
@@ -1099,7 +1169,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="chip-group" style={{ marginTop: 0, marginBottom: 12 }}>
+          <div className="chip-group" style={{ marginTop: 0, marginBottom: 6 }}>
             {(
               [
                 ['today', '今日'],
@@ -1111,6 +1181,25 @@ export default function App() {
                 key={k}
                 className={`chip ${timelineFilter === k ? 'selected' : ''}`}
                 onClick={() => setTimelineFilter(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="chip-group" style={{ marginTop: 0, marginBottom: 12 }}>
+            {(
+              [
+                ['all', '全部分类'],
+                ['routine', '起居作息'],
+                ['work', '跑单副业'],
+                ['food', '膳食采购'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                className={`chip ${timelineCategory === k ? 'selected' : ''}`}
+                style={{ fontSize: 11.5, padding: '4px 10px' }}
+                onClick={() => setTimelineCategory(k)}
               >
                 {label}
               </button>
@@ -1550,6 +1639,68 @@ export default function App() {
                     }}
                   />
                 </div>
+              </div>
+            );
+          })()}
+
+          {/* 体重与健康指标 */}
+          {(() => {
+            const hM = Math.max(1, (profile?.height_cm || 172) / 100);
+            const minIdeal = (18.5 * hM * hM).toFixed(1);
+            const maxIdeal = (23.9 * hM * hM).toFixed(1);
+            const curW = profile?.weight_kg ?? 65;
+            const targetW = profile?.target_weight_kg ?? curW;
+            const diffW = Number((curW - targetW).toFixed(1));
+            const bmi = profile?.targets?.bmi ?? Number((curW / (hM * hM)).toFixed(1));
+            const bmiDesc = bmi < 18.5 ? '偏瘦' : bmi < 24 ? '标准' : bmi < 28 ? '超重' : '肥胖';
+            return (
+              <div className="timeline-card" style={{ marginBottom: 14 }}>
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>⚖️ 体重与健康指标</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                      标准体重范围 {minIdeal}~{maxIdeal}kg · 距目标 {diffW === 0 ? '已达标' : diffW > 0 ? `减 ${diffW}kg` : `增 ${Math.abs(diffW)}kg`}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-soft"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={() => {
+                      const raw = window.prompt('输入今日体重 (kg)：', String(curW));
+                      if (!raw) return;
+                      const num = Number(raw);
+                      if (Number.isNaN(num) || num < 20 || num > 300) {
+                        showToast('请输入有效体重数字');
+                        return;
+                      }
+                      store.logWeight(num);
+                      setWeightLogs(store.listWeightLogs());
+                      showToast(`已记录今日体重 ${num.toFixed(1)}kg`);
+                      void refreshAll();
+                    }}
+                  >
+                    记体重
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center', background: 'var(--surface-soft)', borderRadius: 12, padding: '8px 6px' }}>
+                  <div>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>当前体重</div>
+                    <div style={{ fontSize: 15, fontWeight: 800 }}>{curW}kg</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>BMI ({bmiDesc})</div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary)' }}>{bmi}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>基础代谢</div>
+                    <div style={{ fontSize: 15, fontWeight: 800 }}>{profile?.targets?.bmr ?? 1550}</div>
+                  </div>
+                </div>
+                {weightLogs.length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--muted)' }}>
+                    最近记录：{weightLogs.slice(-4).map((w) => `${w.date.slice(5)}(${w.weight_kg}kg)`).join(' → ')}
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -2045,46 +2196,95 @@ export default function App() {
             </button>
           </div>
 
-          <div className="timeline-wrapper">
-            {transactions.length === 0 ? (
-              <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)' }}>
-                暂无记账记录，试试顶部输入“跑单赚了180”或“特产代销利润65”。
-              </div>
-            ) : (
-              transactions.map((tx) => (
-                <div key={tx.id} className="timeline-card row-between">
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 15 }}>
-                      {tx.category}
-                      <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}>
-                        [{tx.account}]
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-                      {tx.note || tx.tx_time.replace('T', ' ').slice(5, 16)}
-                    </div>
-                  </div>
-                  <div className="row-between">
-                    <strong
-                      style={{
-                        fontSize: 16,
-                        color: tx.tx_type === 'expense' ? 'var(--red)' : 'var(--green)',
-                      }}
-                    >
-                      {tx.tx_type === 'expense' ? '-' : '+'}¥{tx.amount.toFixed(2)}
-                    </strong>
+          {(() => {
+            const cats = Array.from(new Set(transactions.map((t) => t.category)));
+            const filteredTx = transactions.filter((t) => {
+              if (txFilterType !== 'all' && t.tx_type !== txFilterType) return false;
+              if (txFilterCat !== 'all' && t.category !== txFilterCat) return false;
+              return true;
+            });
+            const filteredSum = filteredTx.reduce(
+              (acc, t) => acc + (t.tx_type === 'income' ? t.amount : -t.amount),
+              0,
+            );
+            return (
+              <>
+                <div className="chip-group" style={{ marginTop: 0, marginBottom: 6 }}>
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['income', '收入'],
+                      ['expense', '支出'],
+                    ] as const
+                  ).map(([k, label]) => (
                     <button
-                      className="btn btn-soft"
-                      style={{ padding: 7 }}
-                      onClick={() => void store.deleteTransaction(tx.id).then(refreshAll)}
+                      key={k}
+                      className={`chip ${txFilterType === k ? 'selected' : ''}`}
+                      onClick={() => setTxFilterType(k)}
                     >
-                      <Trash2 size={14} />
+                      {label}
                     </button>
-                  </div>
+                  ))}
+                  {cats.map((c) => (
+                    <button
+                      key={c}
+                      className={`chip ${txFilterCat === c ? 'selected' : ''}`}
+                      style={{ fontSize: 11.5 }}
+                      onClick={() => setTxFilterCat((prev) => (prev === c ? 'all' : c))}
+                    >
+                      {c}
+                    </button>
+                  ))}
                 </div>
-              ))
-            )}
-          </div>
+                {filteredTx.length > 0 && (
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 8 }}>
+                    筛选 {filteredTx.length} 笔 · 净额 {filteredSum >= 0 ? `+¥${filteredSum.toFixed(2)}` : `-¥${Math.abs(filteredSum).toFixed(2)}`}
+                  </div>
+                )}
+                <div className="timeline-wrapper">
+                  {filteredTx.length === 0 ? (
+                    <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)' }}>
+                      当前筛选暂无记账记录
+                    </div>
+                  ) : (
+                    filteredTx.map((tx) => (
+                      <div key={tx.id} className="timeline-card row-between">
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 15 }}>
+                            {tx.category}
+                            <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}>
+                              [{tx.account}]
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
+                            {tx.tx_time.replace('T', ' ').slice(5, 16)}
+                            {tx.note ? ` · ${tx.note}` : ''}
+                          </div>
+                        </div>
+                        <div className="row-between">
+                          <strong
+                            style={{
+                              fontSize: 16,
+                              color: tx.tx_type === 'expense' ? 'var(--red)' : 'var(--green)',
+                            }}
+                          >
+                            {tx.tx_type === 'expense' ? '-' : '+'}¥{tx.amount.toFixed(2)}
+                          </strong>
+                          <button
+                            className="btn btn-soft"
+                            style={{ padding: 7 }}
+                            onClick={() => void store.deleteTransaction(tx.id).then(refreshAll)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -2442,6 +2642,39 @@ export default function App() {
             >
               粘贴备份文本恢复
             </button>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div className="row-between" style={{ marginBottom: 6 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>安全与隐私保护</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                  已禁用 ADB 备份与明文传输，数据仅存手机本地沙盒
+                </div>
+              </div>
+              <button
+                className={`btn ${pinCode ? 'btn-green' : 'btn-soft'}`}
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => {
+                  if (pinCode) {
+                    localStorage.removeItem('lifeledger_pin_code');
+                    setPinCode('');
+                    showToast('已关闭应用隐私锁');
+                  } else {
+                    const p = window.prompt('请设置 4 位数字隐私密码：');
+                    if (p && /^\d{4}$/.test(p)) {
+                      localStorage.setItem('lifeledger_pin_code', p);
+                      setPinCode(p);
+                      showToast('已开启 4 位隐私锁，下次打开需验证密码');
+                    } else if (p !== null) {
+                      showToast('请输入 4 位纯数字密码');
+                    }
+                  }
+                }}
+              >
+                {pinCode ? '隐私锁已开启' : '设 4 位隐私锁'}
+              </button>
+            </div>
           </div>
 
           <div className="timeline-card">
@@ -3944,6 +4177,8 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

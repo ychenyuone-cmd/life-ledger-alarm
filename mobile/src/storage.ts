@@ -647,6 +647,33 @@ export const store = {
     saveLocal(db);
   },
 
+  listWeightLogs(): Array<{ date: string; weight_kg: number }> {
+    try {
+      const raw = localStorage.getItem('lifeledger_weight_logs');
+      const arr = raw ? (JSON.parse(raw) as Array<{ date: string; weight_kg: number }>) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  },
+
+  logWeight(weight_kg: number): void {
+    const val = Number(weight_kg.toFixed(1));
+    if (!val || val < 20 || val > 300) return;
+    const today = nowIso().slice(0, 10);
+    const logs = this.listWeightLogs().filter((x) => x.date !== today);
+    logs.push({ date: today, weight_kg: val });
+    logs.sort((a, b) => a.date.localeCompare(b.date));
+    try {
+      localStorage.setItem('lifeledger_weight_logs', JSON.stringify(logs.slice(-14)));
+    } catch {
+      // 忽略配额异常
+    }
+    const db = loadLocal();
+    db.profile = { ...db.profile, weight_kg: val };
+    saveLocal(db);
+  },
+
   async getProfile(): Promise<UserProfile> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.getProfile();
     const p = loadLocal().profile;
