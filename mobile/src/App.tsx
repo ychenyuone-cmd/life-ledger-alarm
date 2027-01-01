@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.3';
+const APP_VERSION = 'v0.8.4';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -934,62 +934,92 @@ export default function App() {
                     : alarm.priority === 'low'
                       ? '#94a3b8'
                       : '#2563eb';
+                const startMs = new Date(alarm.remind_at).getTime();
+                const endMs = alarm.end_at ? new Date(alarm.end_at).getTime() : startMs + 30 * 60000;
+                const nowMs = Date.now();
+                const isNowFocus = nowMs >= startMs && nowMs <= endMs;
                 return (
                   <div key={alarm.id} className="tl-row">
                     <div className="tl-axis">
                       {timelineFilter === 'all' && (
-                        <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
+                        <span style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 2 }}>{dayLabel}</span>
                       )}
                       <span className="tl-time">{timeStr}</span>
                       {alarm.end_at && (
-                        <span style={{ fontSize: 10, color: 'var(--muted)' }}>
-                          {alarm.end_at.slice(11, 16)}
-                        </span>
+                        <span className="tl-endtime">{alarm.end_at.slice(11, 16)}</span>
                       )}
-                      <span className={`tl-dot ${isOverdue ? 'overdue' : ''}`} />
+                    </div>
+
+                    <div className="tl-track">
+                      <span
+                        className={`tl-dot ${isOverdue && !isNowFocus ? 'overdue' : ''}`}
+                        style={!isOverdue ? { borderColor: priColor } : undefined}
+                      />
                       {!isLast && <span className="tl-line" />}
                     </div>
+
                     <div className="tl-content">
                       <div
-                        className={`timeline-card ${isOverdue ? 'overdue' : ''}`}
-                        style={{ borderLeft: `3.5px solid ${priColor}`, padding: '14px 15px' }}
+                        className={`timeline-card ${isNowFocus ? 'now-focus' : isOverdue ? 'overdue' : ''}`}
+                        style={{ padding: '12px 14px' }}
                       >
-                        <div className="row-between">
-                          <span className={`scene-tag ${scene.cls}`}>
-                            {alarm.task_type === 'grocery' && <ShoppingBasket size={11} />}
-                            {alarm.task_type === 'meal' && <Utensils size={11} />}
-                            {alarm.task_type === 'bill' && <Receipt size={11} />}
-                            {alarm.task_type === 'general' && <BellRing size={11} />}
-                            {scene.label}
-                          </span>
-                          <span style={{ fontSize: 11, color: isOverdue ? 'var(--red)' : 'var(--muted)', fontWeight: 600 }}>
-                            {alarm.remind_enabled === false ? '🔕 静音' : '🔔 响铃'}
-                            {isOverdue ? ' · 已到点' : ''}
-                          </span>
-                        </div>
-
-                        <div
-                          style={{ fontSize: 15.5, fontWeight: 700, marginTop: 9, cursor: 'pointer', lineHeight: 1.35 }}
-                          onClick={() => openAdjustModal(alarm)}
-                        >
-                          {alarm.title}
-                        </div>
-                        {alarm.description ? (
-                          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 5, lineHeight: 1.45 }}>
-                            {alarm.description}
+                        <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                          <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => openAdjustModal(alarm)}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span className={`scene-tag ${scene.cls}`} style={{ padding: '2px 7px', fontSize: 10.5 }}>
+                                {scene.label}
+                              </span>
+                              {isNowFocus && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    color: 'var(--primary)',
+                                    background: 'var(--primary-soft)',
+                                    padding: '2px 7px',
+                                    borderRadius: 999,
+                                  }}
+                                >
+                                  进行中
+                                </span>
+                              )}
+                              <span style={{ fontSize: 10.5, color: isOverdue && !isNowFocus ? 'var(--red)' : 'var(--muted)' }}>
+                                {alarm.remind_enabled === false ? '🔕' : '🔔'}
+                                {isOverdue && !isNowFocus ? ' 已到点' : ''}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 15, fontWeight: 700, marginTop: 6, lineHeight: 1.35 }}>
+                              {alarm.title}
+                            </div>
+                            {alarm.description ? (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: 'var(--muted)',
+                                  marginTop: 3,
+                                  lineHeight: 1.4,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                {alarm.description}
+                              </div>
+                            ) : null}
                           </div>
-                        ) : null}
+                        </div>
 
                         {alarm.subtasks && alarm.subtasks.length > 0 && (
                           <div
                             style={{
-                              marginTop: 10,
-                              padding: '8px 10px',
-                              borderRadius: 12,
+                              marginTop: 8,
+                              padding: '7px 10px',
+                              borderRadius: 11,
                               background: 'var(--surface-soft)',
                               display: 'flex',
                               flexDirection: 'column',
-                              gap: 6,
+                              gap: 5,
                             }}
                           >
                             {alarm.subtasks.map((st) => (
@@ -1006,8 +1036,8 @@ export default function App() {
                                   style={{
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: 8,
-                                    fontSize: 12.5,
+                                    gap: 7,
+                                    fontSize: 12,
                                     cursor: 'pointer',
                                     flex: 1,
                                     textDecoration: st.done ? 'line-through' : 'none',
@@ -1024,7 +1054,7 @@ export default function App() {
                                 {!st.done && (
                                   <button
                                     className="btn btn-soft"
-                                    style={{ padding: '3px 8px', fontSize: 10.5 }}
+                                    style={{ padding: '2px 7px', fontSize: 10 }}
                                     onClick={() => {
                                       const slotStart = (alarm.remind_at || '').slice(0, 16);
                                       const slotEnd = (alarm.end_at || '').slice(0, 16);
@@ -1046,7 +1076,7 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="btn-row" style={{ marginTop: 12 }}>
+                        <div className="btn-row" style={{ marginTop: 10, gap: 6 }}>
                           <button
                             className={`btn ${
                               alarm.task_type === 'meal'
@@ -1055,10 +1085,10 @@ export default function App() {
                                   ? 'btn-green'
                                   : 'btn-primary'
                             }`}
-                            style={{ flex: 1, padding: '9px 12px' }}
+                            style={{ flex: 1, padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
                             onClick={() => openSmartComplete(alarm)}
                           >
-                            <CheckCircle2 size={15} />
+                            <CheckCircle2 size={14} />
                             {alarm.task_type === 'grocery'
                               ? '去买菜核对'
                               : alarm.task_type === 'meal'
@@ -1067,7 +1097,7 @@ export default function App() {
                           </button>
                           <button
                             className="btn btn-soft"
-                            style={{ padding: '9px 14px' }}
+                            style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 12 }}
                             onClick={() => openAdjustModal(alarm)}
                           >
                             调整 / 不接受
