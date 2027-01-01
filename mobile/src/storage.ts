@@ -506,6 +506,28 @@ export const store = {
     saveLocal(db);
   },
 
+  async addSubtask(alarmId: number, title: string): Promise<void> {
+    const clean = title.trim();
+    if (!clean) return;
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === alarmId);
+    if (!alarm) return;
+    const existing = alarm.subtasks || [];
+    alarm.subtasks = [
+      ...existing,
+      { id: `${alarmId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: clean, done: false },
+    ];
+    saveLocal(db);
+  },
+
+  async removeSubtask(alarmId: number, subtaskId: string): Promise<void> {
+    const db = loadLocal();
+    const alarm = db.alarms.find((a) => a.id === alarmId);
+    if (!alarm || !alarm.subtasks) return;
+    alarm.subtasks = alarm.subtasks.filter((st) => st.id !== subtaskId);
+    saveLocal(db);
+  },
+
   async clearAlarms(): Promise<void> {
     if (getRunMode() === 'online' && isCustomBackend()) return;
     const db = loadLocal();

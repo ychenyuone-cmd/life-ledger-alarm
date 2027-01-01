@@ -58,7 +58,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.2';
+const APP_VERSION = 'v0.8.3';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -993,25 +993,55 @@ export default function App() {
                             }}
                           >
                             {alarm.subtasks.map((st) => (
-                              <label
+                              <div
                                 key={st.id}
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
+                                  justifyContent: 'space-between',
                                   gap: 8,
-                                  fontSize: 12.5,
-                                  cursor: 'pointer',
-                                  textDecoration: st.done ? 'line-through' : 'none',
-                                  color: st.done ? 'var(--muted)' : 'var(--text)',
                                 }}
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={st.done}
-                                  onChange={() => void store.toggleSubtask(alarm.id, st.id).then(refreshAll)}
-                                />
-                                <span>{st.title}</span>
-                              </label>
+                                <label
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    fontSize: 12.5,
+                                    cursor: 'pointer',
+                                    flex: 1,
+                                    textDecoration: st.done ? 'line-through' : 'none',
+                                    color: st.done ? 'var(--muted)' : 'var(--text)',
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={st.done}
+                                    onChange={() => void store.toggleSubtask(alarm.id, st.id).then(refreshAll)}
+                                  />
+                                  <span>{st.title}</span>
+                                </label>
+                                {!st.done && (
+                                  <button
+                                    className="btn btn-soft"
+                                    style={{ padding: '3px 8px', fontSize: 10.5 }}
+                                    onClick={() => {
+                                      const slotStart = (alarm.remind_at || '').slice(0, 16);
+                                      const slotEnd = (alarm.end_at || '').slice(0, 16);
+                                      void store.removeSubtask(alarm.id, st.id).then(() => {
+                                        if (slotStart) setAlarmTime(slotStart);
+                                        if (slotEnd) setAlarmEndTime(slotEnd);
+                                        setAlarmTitle(st.title);
+                                        setShowAddAlarm(true);
+                                        showToast(`已将子任务「${st.title}」转为新任务`);
+                                        void refreshAll();
+                                      });
+                                    }}
+                                  >
+                                    转新任务
+                                  </button>
+                                )}
+                              </div>
                             ))}
                           </div>
                         )}
@@ -2451,7 +2481,61 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>追加子任务步骤</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
+              当前任务子步骤（不接受当前任务时，子任务可直接转为新任务）
+            </div>
+            {adjustModalAlarm.subtasks && adjustModalAlarm.subtasks.length > 0 && (
+              <div
+                style={{
+                  marginTop: 6,
+                  marginBottom: 6,
+                  padding: '8px 10px',
+                  borderRadius: 12,
+                  background: 'var(--surface-soft)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                {adjustModalAlarm.subtasks.map((st) => (
+                  <div key={st.id} className="row-between" style={{ gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: 12.5,
+                        textDecoration: st.done ? 'line-through' : 'none',
+                        color: st.done ? 'var(--muted)' : 'var(--text)',
+                        flex: 1,
+                      }}
+                    >
+                      {st.done ? '✓ ' : '• '}
+                      {st.title}
+                    </span>
+                    {!st.done && (
+                      <button
+                        className="btn btn-soft"
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        onClick={() => {
+                          const nextSubs = (adjustModalAlarm.subtasks || []).filter((x) => x.id !== st.id);
+                          const slotStart = (adjustModalAlarm.remind_at || '').slice(0, 16);
+                          const slotEnd = (adjustModalAlarm.end_at || '').slice(0, 16);
+                          void store.updateAlarm(adjustModalAlarm.id, { subtasks: nextSubs }).then(() => {
+                            setAdjustModalAlarm(null);
+                            if (slotStart) setAlarmTime(slotStart);
+                            if (slotEnd) setAlarmEndTime(slotEnd);
+                            setAlarmTitle(st.title);
+                            setShowAddAlarm(true);
+                            showToast(`已将「${st.title}」转为独立新任务`);
+                            void refreshAll();
+                          });
+                        }}
+                      >
+                        转为新任务
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="row-between" style={{ marginTop: 4 }}>
               <input
                 className="input"
@@ -2527,13 +2611,18 @@ export default function App() {
                 onClick={() => {
                   const slotStart = (adjustModalAlarm.remind_at || '').slice(0, 16);
                   const slotEnd = (adjustModalAlarm.end_at || '').slice(0, 16);
+                  const firstPendingSub = (adjustModalAlarm.subtasks || []).find((st) => !st.done);
                   void store.skipAlarm(adjustModalAlarm.id).then(() => {
                     setAdjustModalAlarm(null);
                     if (slotStart) setAlarmTime(slotStart);
                     if (slotEnd) setAlarmEndTime(slotEnd);
-                    setAlarmTitle('');
+                    setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
                     setShowAddAlarm(true);
-                    showToast('已取消原安排，请填写该时段新任务');
+                    showToast(
+                      firstPendingSub
+                        ? `原任务已不接受，已将子任务「${firstPendingSub.title}」转为新任务`
+                        : '已取消原安排，请填写该时段新任务',
+                    );
                     void refreshAll();
                   });
                 }}
