@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.5';
+const APP_VERSION = 'v0.9.6';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -222,7 +222,7 @@ export default function App() {
         if (pendingAction.action === 'accept') {
           if (target.title.includes('起床')) {
             await store.completeAlarm(target.id, { note: '已按时起床' });
-            showToast('☀️ 已起床，元气满满开启今天！');
+            showToast('已确认起床，今日日程已就绪');
           } else {
             setDismissedIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
             showToast(`✓ 已接受「${target.title}」，开始执行中`);
@@ -817,8 +817,8 @@ export default function App() {
               {nextPending
                 ? `⏭ 下一项：${(nextPending.remind_at || '').slice(11, 16)} · ${nextPending.title}`
                 : alarms.length > 0
-                  ? '🎉 今日全部日程已处理完成！'
-                  : '💡 点右上方「+ 新建」或在下方输入安排全天日常'}
+                  ? '今日全部日程已完成'
+                  : '点击右上角「新建」或下方输入指令快速规划今日日程'}
             </div>
           );
         })()}
@@ -872,11 +872,11 @@ export default function App() {
             <div className="row-between">
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--primary)' }}>
-                  📝 有 {endedPending.length} 项已结束任务待补填结果
+                  待结算日程（{endedPending.length} 项）
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>{firstEnded.title}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                  结束于 {(firstEnded.end_at || firstEnded.remind_at).slice(11, 16)} · 支持一句话智能识别收入支出
+                  结束于 {(firstEnded.end_at || firstEnded.remind_at).slice(11, 16)} · 请补充执行结果与收支记录
                 </div>
               </div>
               <button
@@ -888,7 +888,7 @@ export default function App() {
                     : openWrapUpModal(firstEnded)
                 }
               >
-                立即补填
+                补充记录
               </button>
             </div>
           </div>
@@ -898,7 +898,7 @@ export default function App() {
       {/* 统一智能指令 / 快记栏 */}
       <div className="quick-bar">
         <input
-          placeholder="说一句话：如“安排今天日常”/“跑单赚了180”"
+          placeholder="输入日程或收支，如“规划今日日程”或“收入180”"
           value={quickText}
           onChange={(e) => setQuickText(e.target.value)}
           onKeyDown={(e) => {
@@ -1053,7 +1053,7 @@ export default function App() {
                   })
                 }
               >
-                <Sparkles size={14} color="var(--primary)" /> 一键排满今日
+                <Sparkles size={14} color="var(--primary)" /> 智能规划
               </button>
             ) : (
               <button
@@ -1061,12 +1061,12 @@ export default function App() {
                 style={{ fontSize: 11.5, padding: '6px 10px', color: 'var(--muted)' }}
                 onClick={() =>
                   void store.clearAlarms().then(() => {
-                    showToast('已清空当前日程，可重新安排');
+                    showToast('已清空当前日程');
                     void refreshAll();
                   })
                 }
               >
-                重新规划
+                清空日程
               </button>
             )}
           </div>
@@ -1158,8 +1158,8 @@ export default function App() {
 
           {activeAlarms.length === 0 && finishedAlarms.length === 0 ? (
             <div className="timeline-card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
-              今天还没有安排日程～<br />
-              点右上角 <strong>+ 新建</strong>，或点上方 <strong>一键排满今日</strong> 生成起居、跑单与副业时间表！
+              暂无日程安排<br />
+              点击右上角 <strong>新建</strong> 添加事项，或使用 <strong>智能规划</strong> 生成今日时间表
             </div>
           ) : (
             <div className="timeline-wrapper">
@@ -1559,7 +1559,7 @@ export default function App() {
                           )
                         }
                       >
-                        + 生成精确到 g 的采购核对单（买菜时打勾核对）
+                        + 生成采购核对清单
                       </button>
                     </div>
                   )}
@@ -1678,7 +1678,7 @@ export default function App() {
 
           <div className="section-header">
             <span className="section-title">
-              <ShoppingBasket size={17} color="var(--green)" /> 冰箱库存与保质期
+              <ShoppingBasket size={17} color="var(--green)" /> 食材库存管理
             </span>
           </div>
           <div className="timeline-card">
@@ -1706,7 +1706,7 @@ export default function App() {
             <div className="chip-group">
               {pantry.length === 0 ? (
                 <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  冰箱空空如也，完成买菜日程会自动入库并估算保质期！
+                  暂无库存食材，完成采购后将自动入库并计算保质期
                 </span>
               ) : (
                 pantry.map((item) => (
@@ -1727,7 +1727,7 @@ export default function App() {
               return (
                 <div style={{ marginTop: 14, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
-                    家里常备调料（点亮表示已有，未点亮会提示缺调料）
+                    常备调料（已选中表示库存充足）
                   </div>
                   <div className="chip-group" style={{ marginTop: 0 }}>
                     {kitchen.allSeasonings.map((s) => (
@@ -1770,7 +1770,7 @@ export default function App() {
             return (
               <div className="timeline-card" style={{ marginTop: 12, borderColor: 'rgba(5, 150, 105, 0.28)' }}>
                 <div className="row-between" style={{ marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>🛒 智能买菜推荐（关联冰箱 + 调料）</span>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>采购建议（已关联库存与调料）</span>
                   <span style={{ fontSize: 11, color: 'var(--green)', fontWeight: 600 }}>
                     冰箱 {rec.pantrySummary.length}样 · 调料 {rec.seasoningSummary.length}种
                   </span>
@@ -1793,7 +1793,7 @@ export default function App() {
                     )
                   }
                 >
-                  + 一键生成「去买菜」日程（带采购清单）
+                  生成采购日程与清单
                 </button>
               </div>
             );
@@ -1952,9 +1952,9 @@ export default function App() {
           <div className="timeline-card" style={{ marginBottom: 12 }}>
             <div className="row-between" style={{ marginBottom: 8 }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 14.5 }}>自建三星级原生闹铃与权限</div>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>闹铃与系统权限</div>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                  不依赖系统时钟，App 独立实现锁屏亮屏全屏响铃
+                  系统级独立闹铃引擎，支持锁屏与后台准时提醒
                 </div>
               </div>
               <button
@@ -1963,11 +1963,11 @@ export default function App() {
                 onClick={() =>
                   void scheduleTestAlarm5Sec().then((ok) => {
                     void getScheduledAlarmsInfo().then(setGuardInfo);
-                    showToast(ok ? '已设 5 秒后测试闹铃，可立即锁屏或退出 App 测试' : '请先开启下方通知权限');
+                    showToast(ok ? '已预约 5 秒后测试响铃，可锁屏或退至后台验证' : '请先开启下方通知权限');
                   })
                 }
               >
-                测 5 秒响铃
+                测试响铃 (5秒)
               </button>
             </div>
 
@@ -1983,10 +1983,10 @@ export default function App() {
                 lineHeight: 1.45,
               }}
             >
-              🛡️ <strong>系统级闹钟守护：</strong>
+              🛡️ <strong>闹铃守护状态：</strong>
               {guardInfo.count > 0 && guardInfo.nextTriggerAtMs
-                ? `已写入系统 ${guardInfo.count} 个闹铃（下一响铃 ${new Date(guardInfo.nextTriggerAtMs).toTimeString().slice(0, 5)} · ${guardInfo.nextTitle || '日程'}），划掉退出 App、锁屏或重启手机均会准时响铃，状态栏将显示 ⏰ 图标。`
-                : '当前暂无待响日程，新建/安排日程后会自动写入系统 AlarmManager 并显示状态栏 ⏰ 图标。'}
+                ? `已注册 ${guardInfo.count} 个系统闹铃（下一响铃 ${new Date(guardInfo.nextTriggerAtMs).toTimeString().slice(0, 5)} · ${guardInfo.nextTitle || '日程'}），退至后台、锁屏或重启后均正常响铃。`
+                : '当前暂无待响日程，创建日程后将自动注册至系统闹钟服务。'}
             </div>
 
             {(
@@ -2299,15 +2299,15 @@ export default function App() {
       <nav className="bottom-nav">
         <button className={`nav-item ${tab === 'timeline' ? 'active' : ''}`} onClick={() => setTab('timeline')}>
           <CalendarClock size={20} />
-          <span>生活流</span>
+          <span>日程</span>
         </button>
         <button className={`nav-item ${tab === 'nutrition' ? 'active' : ''}`} onClick={() => setTab('nutrition')}>
           <Apple size={20} />
-          <span>营养菜单</span>
+          <span>膳食</span>
         </button>
         <button className={`nav-item ${tab === 'ledger' ? 'active' : ''}`} onClick={() => setTab('ledger')}>
           <Wallet size={20} />
-          <span>账本统计</span>
+          <span>账本</span>
         </button>
         <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
           <Settings size={20} />
@@ -2354,7 +2354,7 @@ export default function App() {
               }}
             >
               <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--primary)' }}>
-                顺手填一下上一任务结果：{previousUnfilledAlarm.title}
+                补充上一日程记录：{previousUnfilledAlarm.title}
               </div>
               <div className="row-between" style={{ marginTop: 8 }}>
                 <input
@@ -2393,7 +2393,7 @@ export default function App() {
                   const id = ringingAlarm.id;
                   setRingingAlarm(null);
                   void store.completeAlarm(id, { note: '已按时起床' }).then(() => {
-                    showToast('☀️ 已起床，元气满满开启今天！');
+                    showToast('已确认起床，今日日程已就绪');
                     void refreshAll();
                   });
                 } else if (ringingAlarm.task_type === 'grocery' || ringingAlarm.task_type === 'meal') {
@@ -2474,7 +2474,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setWrapUpModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0, marginBottom: 4 }}>补填结果 · 智能记账结算</h3>
+            <h3 style={{ marginTop: 0, marginBottom: 4 }}>日程结算与记账</h3>
             <div style={{ fontSize: 13, color: 'var(--primary)', fontWeight: 700, marginBottom: 12 }}>
               {wrapUpModalAlarm.title}（{wrapUpModalAlarm.remind_at.slice(11, 16)}
               {wrapUpModalAlarm.end_at ? ` - ${wrapUpModalAlarm.end_at.slice(11, 16)}` : ''}）
@@ -2556,7 +2556,7 @@ export default function App() {
 
             <div className="btn-row">
               <button className="btn btn-green" style={{ flex: 1 }} onClick={() => void handleConfirmWrapUp()}>
-                确认结项并自动入账
+                确认并入账
               </button>
               <button className="btn btn-soft" onClick={() => setWrapUpModalAlarm(null)}>稍后</button>
             </div>
@@ -2828,7 +2828,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setGroceryModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>买菜核对 · 同步记账 & 入库</h3>
+            <h3 style={{ marginTop: 0 }}>采购核对与入库</h3>
             {groceryModalAlarm.subtasks && groceryModalAlarm.subtasks.length > 0 && (
               <div
                 style={{
@@ -2839,7 +2839,7 @@ export default function App() {
                 }}
               >
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--green)', marginBottom: 6 }}>
-                  本次采购清单（买对了打勾核对）：
+                  本次采购清单：
                 </div>
                 {groceryModalAlarm.subtasks.map((st) => (
                   <label
@@ -2870,7 +2870,7 @@ export default function App() {
                 ))}
               </div>
             )}
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>顺手点选入库冰箱的食材：</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>选择入库食材：</div>
             <div className="chip-group">
               {COMMON_GROCERIES.map((g) => {
                 const picked = groceryPicked.includes(g);
@@ -2967,7 +2967,7 @@ export default function App() {
                       lineHeight: 1.5,
                     }}
                   >
-                    <strong>冰箱目前空空如也！</strong> 下面菜谱均缺主料，建议点选下方「+ 生成买菜日程」先去买菜，或切到「点外卖优选」。
+                    <strong>当前暂无可用食材</strong>，建议先生成采购日程，或切换至「外卖优选」。
                   </div>
                 )}
               {(mealModeTab === 'home'
@@ -3067,7 +3067,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setAdjustModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>编辑与调整日程</h3>
+            <h3 style={{ marginTop: 0 }}>编辑日程</h3>
 
             <label style={{ fontSize: 12, color: 'var(--muted)' }}>日程标题</label>
             <input
@@ -3364,7 +3364,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setShowAddAlarm(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>新建生活安排</h3>
+            <h3 style={{ marginTop: 0 }}>新建日程</h3>
             <div className="chip-group">
               {(
                 [
@@ -3431,7 +3431,7 @@ export default function App() {
                       showToast('已根据冰箱与调料库填入买菜清单');
                     }}
                   >
-                    一键填入推荐买菜清单（含精确克数）
+                    应用推荐采购清单
                   </button>
                 </div>
               );
@@ -3583,7 +3583,7 @@ export default function App() {
                     });
                 }}
               >
-                添加到生活流
+                保存日程
               </button>
               <button className="btn btn-soft" onClick={() => setShowAddAlarm(false)}>取消</button>
             </div>
