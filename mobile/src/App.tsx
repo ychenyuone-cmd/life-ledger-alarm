@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v1.0.1';
+const APP_VERSION = 'v1.0.2';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -863,16 +863,30 @@ export default function App() {
         </div>
       )}
 
-      {/* 顶部栏 */}
+      {/* 顶部栏（按当前 Tab 专属展示标题与主动作） */}
       <div className="header-bar">
         <div>
-          <div className="header-title">小满生活</div>
+          <div className="header-title">
+            {tab === 'timeline'
+              ? '小满生活'
+              : tab === 'nutrition'
+                ? '个人健康'
+                : tab === 'ledger'
+                  ? '收支账本'
+                  : '应用设置'}
+          </div>
           <div className="header-sub">
-            {new Date().toLocaleDateString('zh-CN', {
-              month: 'long',
-              day: 'numeric',
-              weekday: 'long',
-            })}
+            {tab === 'timeline'
+              ? new Date().toLocaleDateString('zh-CN', {
+                  month: 'long',
+                  day: 'numeric',
+                  weekday: 'long',
+                })
+              : tab === 'nutrition'
+                ? '体态指标 · 饮水与科学膳食'
+                : tab === 'ledger'
+                  ? '月度汇总 · 账户与分类明细'
+                  : '闹铃守护 · 隐私与备份'}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -891,152 +905,22 @@ export default function App() {
           <button className="btn btn-soft" style={{ padding: 9 }} onClick={() => setDark((d) => !d)}>
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <button className="btn btn-primary" onClick={() => setShowAddAlarm(true)}>
-            <Plus size={16} /> 新建
-          </button>
+          {tab === 'timeline' && (
+            <button className="btn btn-primary" onClick={() => setShowAddAlarm(true)}>
+              <Plus size={16} /> 新建
+            </button>
+          )}
+          {tab === 'nutrition' && (
+            <button className="btn btn-soft" style={{ fontSize: 12, padding: '8px 11px' }} onClick={() => setShowProfileModal(true)}>
+              健康档案
+            </button>
+          )}
+          {tab === 'ledger' && (
+            <button className="btn btn-primary" onClick={() => setShowAddTx(true)}>
+              <Plus size={16} /> 记一笔
+            </button>
+          )}
         </div>
-      </div>
-
-      {/* 现代主视觉概览卡片 */}
-      <div className="dashboard-hero">
-        <div className="row-between" style={{ alignItems: 'flex-start' }}>
-          <div>
-            <div style={{ fontSize: 12, opacity: 0.82, fontWeight: 500 }}>今日日程进度</div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, letterSpacing: '-0.3px' }}>
-              {alarms.length > 0 ? `已完成 ${doneCount} / ${alarms.length} 项` : '今日暂无日程'}
-            </div>
-          </div>
-          <span
-            style={{
-              fontSize: 11.5,
-              fontWeight: 700,
-              padding: '4px 10px',
-              borderRadius: 999,
-              background: 'rgba(255,255,255,0.18)',
-            }}
-          >
-            {alarms.length > 0 ? `${Math.round((doneCount / alarms.length) * 100)}%` : '待规划'}
-          </span>
-        </div>
-
-        <div
-          style={{
-            height: 6,
-            borderRadius: 999,
-            background: 'rgba(255,255,255,0.2)',
-            marginTop: 10,
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              width: `${alarms.length > 0 ? Math.round((doneCount / alarms.length) * 100) : 0}%`,
-              height: '100%',
-              borderRadius: 999,
-              background: '#ffffff',
-              transition: 'width 0.3s ease',
-            }}
-          />
-        </div>
-
-        {(() => {
-          const nextPending = alarms.find((a) => a.status === 'pending' || a.status === 'snoozed');
-          return (
-            <div style={{ fontSize: 12, opacity: 0.9, marginTop: 10 }}>
-              {nextPending
-                ? `⏭ 下一项：${(nextPending.remind_at || '').slice(11, 16)} · ${nextPending.title}`
-                : alarms.length > 0
-                  ? '今日全部日程已完成'
-                  : '点击右上角「新建」或下方输入指令快速规划今日日程'}
-            </div>
-          );
-        })()}
-
-        <div className="hero-metrics">
-          <div className="hero-metric-pill" onClick={() => setTab('timeline')}>
-            <div style={{ fontSize: 10.5, opacity: 0.8 }}>待办日程</div>
-            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
-              {alarms.filter((a) => a.status === 'pending' || a.status === 'snoozed').length} 项
-            </div>
-          </div>
-          <div className="hero-metric-pill" onClick={() => setTab('nutrition')}>
-            <div style={{ fontSize: 10.5, opacity: 0.8 }}>今日热量</div>
-            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
-              {nutrition?.totals.calories ?? 0}
-              <span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}> kcal</span>
-            </div>
-          </div>
-          <div className="hero-metric-pill" onClick={() => setTab('ledger')}>
-            <div style={{ fontSize: 10.5, opacity: 0.8 }}>本月结余</div>
-            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
-              ¥{summary ? Math.round(summary.balance) : 0}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 打开 App 主动提醒补填已结束但未结算的任务结果（尤其跑单/代销/收支） */}
-      {(() => {
-        const nowMs = Date.now();
-        const endedPending = alarms
-          .filter((a) => {
-            if (a.status !== 'pending' && a.status !== 'snoozed') return false;
-            const endMs = a.end_at
-              ? new Date(a.end_at).getTime()
-              : new Date(a.remind_at).getTime() + 30 * 60000;
-            return endMs <= nowMs;
-          })
-          .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
-        if (endedPending.length === 0 || tab !== 'timeline') return null;
-        const firstEnded = endedPending[0];
-        return (
-          <div
-            className="timeline-card"
-            style={{
-              marginBottom: 14,
-              border: '1.5px solid rgba(37, 99, 235, 0.38)',
-              background: 'var(--primary-soft)',
-            }}
-          >
-            <div className="row-between">
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--primary)' }}>
-                  待结算日程（{endedPending.length} 项）
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>{firstEnded.title}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                  结束于 {(firstEnded.end_at || firstEnded.remind_at).slice(11, 16)} · 请补充执行结果与收支记录
-                </div>
-              </div>
-              <button
-                className="btn btn-primary"
-                style={{ padding: '8px 13px', fontSize: 12.5, whiteSpace: 'nowrap' }}
-                onClick={() =>
-                  firstEnded.task_type === 'grocery' || firstEnded.task_type === 'meal'
-                    ? openSmartComplete(firstEnded)
-                    : openWrapUpModal(firstEnded)
-                }
-              >
-                补充记录
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* 统一智能指令 / 快记栏 */}
-      <div className="quick-bar">
-        <input
-          placeholder="输入日程或收支，如“规划今日日程”或“收入180”"
-          value={quickText}
-          onChange={(e) => setQuickText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void handleQuickSubmit();
-          }}
-        />
-        <button className="btn btn-primary" style={{ padding: '8px 12px', borderRadius: 12 }} onClick={() => void handleQuickSubmit()}>
-          <Send size={14} />
-        </button>
       </div>
 
       {errorMsg ? (
@@ -1050,7 +934,7 @@ export default function App() {
         !permStatus.fullScreenIntent ||
         !permStatus.exactAlarm ||
         !permStatus.batteryOptimization) &&
-      tab !== 'settings' ? (
+      tab === 'timeline' ? (
         <div
           className="timeline-card"
           style={{
@@ -1087,9 +971,150 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* Tab 1: 真时间轴生活流 */}
+      {/* Tab 1: 日程与时间轴（专属首页模块，不串入其他 Tab） */}
       {tab === 'timeline' && (
         <div>
+          {/* 现代主视觉概览卡片 */}
+          <div className="dashboard-hero">
+            <div className="row-between" style={{ alignItems: 'flex-start' }}>
+              <div>
+                <div style={{ fontSize: 12, opacity: 0.82, fontWeight: 500 }}>今日日程进度</div>
+                <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, letterSpacing: '-0.3px' }}>
+                  {alarms.length > 0 ? `已完成 ${doneCount} / ${alarms.length} 项` : '今日暂无日程'}
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,0.18)',
+                }}
+              >
+                {alarms.length > 0 ? `${Math.round((doneCount / alarms.length) * 100)}%` : '待规划'}
+              </span>
+            </div>
+
+            <div
+              style={{
+                height: 6,
+                borderRadius: 999,
+                background: 'rgba(255,255,255,0.2)',
+                marginTop: 10,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${alarms.length > 0 ? Math.round((doneCount / alarms.length) * 100) : 0}%`,
+                  height: '100%',
+                  borderRadius: 999,
+                  background: '#ffffff',
+                  transition: 'width 0.3s ease',
+                }}
+              />
+            </div>
+
+            {(() => {
+              const nextPending = alarms.find((a) => a.status === 'pending' || a.status === 'snoozed');
+              return (
+                <div style={{ fontSize: 12, opacity: 0.9, marginTop: 10 }}>
+                  {nextPending
+                    ? `⏭ 下一项：${(nextPending.remind_at || '').slice(11, 16)} · ${nextPending.title}`
+                    : alarms.length > 0
+                      ? '今日全部日程已完成'
+                      : '点击右上角「新建」或下方输入指令快速规划今日日程'}
+                </div>
+              );
+            })()}
+
+            <div className="hero-metrics">
+              <div className="hero-metric-pill" onClick={() => setTab('timeline')}>
+                <div style={{ fontSize: 10.5, opacity: 0.8 }}>待办日程</div>
+                <div className="num-tabular" style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+                  {alarms.filter((a) => a.status === 'pending' || a.status === 'snoozed').length} 项
+                </div>
+              </div>
+              <div className="hero-metric-pill" onClick={() => setTab('nutrition')}>
+                <div style={{ fontSize: 10.5, opacity: 0.8 }}>今日热量</div>
+                <div className="num-tabular" style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+                  {nutrition?.totals.calories ?? 0}
+                  <span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}> kcal</span>
+                </div>
+              </div>
+              <div className="hero-metric-pill" onClick={() => setTab('ledger')}>
+                <div style={{ fontSize: 10.5, opacity: 0.8 }}>本月结余</div>
+                <div className="num-tabular" style={{ fontSize: 16, fontWeight: 800, marginTop: 3 }}>
+                  ¥{summary ? Math.round(summary.balance) : 0}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 打开 App 主动提醒补填已结束但未结算的任务结果 */}
+          {(() => {
+            const nowMs = Date.now();
+            const endedPending = alarms
+              .filter((a) => {
+                if (a.status !== 'pending' && a.status !== 'snoozed') return false;
+                const endMs = a.end_at
+                  ? new Date(a.end_at).getTime()
+                  : new Date(a.remind_at).getTime() + 30 * 60000;
+                return endMs <= nowMs;
+              })
+              .sort((a, b) => a.remind_at.localeCompare(b.remind_at));
+            if (endedPending.length === 0) return null;
+            const firstEnded = endedPending[0];
+            return (
+              <div
+                className="timeline-card"
+                style={{
+                  marginBottom: 14,
+                  border: '1.5px solid rgba(37, 99, 235, 0.38)',
+                  background: 'var(--primary-soft)',
+                }}
+              >
+                <div className="row-between">
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--primary)' }}>
+                      待结算日程（{endedPending.length} 项）
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>{firstEnded.title}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                      结束于 {(firstEnded.end_at || firstEnded.remind_at).slice(11, 16)} · 请补充执行结果与收支记录
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '8px 13px', fontSize: 12.5, whiteSpace: 'nowrap' }}
+                    onClick={() =>
+                      firstEnded.task_type === 'grocery' || firstEnded.task_type === 'meal'
+                        ? openSmartComplete(firstEnded)
+                        : openWrapUpModal(firstEnded)
+                    }
+                  >
+                    补充记录
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 智能指令 / 快记栏 */}
+          <div className="quick-bar">
+            <input
+              placeholder="输入日程或收支，如“规划今日日程”或“收入180”"
+              value={quickText}
+              onChange={(e) => setQuickText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleQuickSubmit();
+              }}
+            />
+            <button className="btn btn-primary" style={{ padding: '8px 12px', borderRadius: 12 }} onClick={() => void handleQuickSubmit()}>
+              <Send size={14} />
+            </button>
+          </div>
           {dailyBrief && runMode === 'online' && dailyBrief.insights.length > 0 && (
             <div
               className="timeline-card"
@@ -2199,25 +2224,38 @@ export default function App() {
               <div className="timeline-card" style={{ marginBottom: 14 }}>
                 <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>账户收支统计</div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-                  {accStats.map((a) => (
+                  {accStats.map((a) => {
+                    const dotColor =
+                      a.acc === '微信'
+                        ? '#10b981'
+                        : a.acc === '支付宝'
+                          ? '#3b82f6'
+                          : a.acc === '信用卡'
+                            ? '#f97316'
+                            : '#8b5cf6';
+                    return (
                     <div
                       key={a.acc}
                       style={{
                         background: 'var(--surface-soft)',
-                        borderRadius: 12,
-                        padding: '8px 10px',
+                        borderRadius: 14,
+                        padding: '10px 12px',
                         fontSize: 12,
                       }}
                     >
                       <div className="row-between">
-                        <strong>{a.acc}</strong>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span className="acc-dot" style={{ background: dotColor }} />
+                          {a.acc}
+                        </strong>
                         <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{a.count}笔</span>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      <div className="num-tabular" style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 5 }}>
                         收 ¥{a.inc.toFixed(0)} · 支 ¥{a.exp.toFixed(0)}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             );
