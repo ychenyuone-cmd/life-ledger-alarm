@@ -946,15 +946,21 @@ export const store = {
     const meal_slot = hour < 10 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '加餐' : '晚餐';
     const pRatio = totals.protein_g / Math.max(1, targets.protein_g);
     const vRatio = totals.veggies_g / Math.max(1, targets.veggies_g);
+    const calLeft = Math.max(0, Math.round(targets.calories - totals.calories));
+    const proteinLeft = Math.max(0, Math.round(targets.protein_g - totals.protein_g));
+    const veggiesLeft = Math.max(0, Math.round(targets.veggies_g - totals.veggies_g));
+
     let advice = '';
-    if (cookableHome.length === 0) {
-      advice = '冰箱目前空空（缺主料无法直接开火），建议先安排「去买菜」或本餐先点内蒙外卖！';
+    if (totals.calories === 0) {
+      advice = `今日身体能量尚未补充，建议${meal_slot}摄入约 ${Math.round(targets.calories * 0.35)} kcal（蛋白约 ${Math.round(targets.protein_g * 0.35)}g + 蔬菜），并注意分次饮水。`;
     } else if (pRatio < vRatio && pRatio < 0.7) {
-      advice = '今日优质蛋白偏低，建议优先做含牛羊肉/鸡蛋的菜，已匹配你的冰箱库存。';
+      advice = `今日优质蛋白还差 ${proteinLeft}g（达标 ${Math.round(pRatio * 100)}%），建议优先补充瘦牛羊肉、鸡蛋、牛奶或豆制品以维持肌肉与代谢。`;
     } else if (vRatio < 0.7) {
-      advice = '今日蔬菜膳食纤维不足，建议搭配大白菜/菠菜/黄瓜至少 200g。';
+      advice = `今日蔬菜与膳食纤维还差 ${veggiesLeft}g，建议增加菠菜、大白菜、黄瓜或番茄，促进肠道消化与维生素吸收。`;
+    } else if (calLeft > 300) {
+      advice = `今日蛋白与纤维比例不错，距离每日目标热量还余 ${calLeft} kcal，可按需搭配主食与坚果。`;
     } else {
-      advice = '今日营养结构均衡，已优先匹配你冰箱里的现有食材！';
+      advice = '今日热量与三大营养素摄入均衡，继续保持适量饮水与规律作息！';
     }
 
     return {
