@@ -36,6 +36,124 @@ public class NativeAlarmPlugin extends Plugin {
     private static final String KEY_RINGTONE_URI = "alarm_ringtone_uri";
     private static final String KEY_RINGTONE_NAME = "alarm_ringtone_name";
     private static final String KEY_VIBRATE = "alarm_vibrate";
+    private android.media.MediaPlayer previewPlayer;
+
+    @PluginMethod
+    public void listSystemRingtones(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            RingtoneManager rm = new RingtoneManager(ctx);
+            rm.setType(RingtoneManager.TYPE_ALARM);
+            android.database.Cursor cursor = rm.getCursor();
+            org.json.JSONArray arr = new org.json.JSONArray();
+
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                    Uri uri = rm.getRingtoneUri(cursor.getPosition());
+                    if (uri != null) {
+                        org.json.JSONObject item = new org.json.JSONObject();
+                        item.put("name", title != null ? title : "系统闹铃");
+                        item.put("uri", uri.toString());
+                        arr.put(item);
+                    }
+                    if (arr.length() >= 30) break;
+                }
+            }
+
+            // 若 TYPE_ALARM 为空，补充 TYPE_RINGTONE
+            if (arr.length() == 0) {
+                RingtoneManager rm2 = new RingtoneManager(ctx);
+                rm2.setType(RingtoneManager.TYPE_RINGTONE);
+                android.database.Cursor c2 = rm2.getCursor();
+                if (c2 != null) {
+                    while (c2.moveToNext()) {
+                        String title = c2.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                        Uri uri = rm2.getRingtoneUri(c2.getPosition());
+                        if (uri != null) {
+                            org.json.JSONObject item = new org.json.JSONObject();
+                            item.put("name", title != null ? title : "系统铃声");
+                            item.put("uri", uri.toString());
+                            arr.put(item);
+                        }
+                        if (arr.length() >= 20) break;
+                    }
+                }
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("items", new com.getcapacitor.JSArray(arr.toString()));
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("items", new com.getcapacitor.JSArray());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void setAlarmRingtone(PluginCall call) {
+        try {
+            String uriStr = call.getString("uri", "");
+            String name = call.getString("name", "系统默认闹钟铃声");
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putString(KEY_RINGTONE_URI, uriStr).putString(KEY_RINGTONE_NAME, name).apply();
+            JSObject ret = new JSObject();
+            ret.put("uri", uriStr);
+            ret.put("name", name);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            call.reject("保存铃声失败");
+        }
+    }
+
+    @PluginMethod
+    public void previewRingtone(PluginCall call) {
+        stopPreviewInternal();
+        try {
+            String uriStr = call.getString("uri", "");
+            Context ctx = getContext();
+            Uri uri = (uriStr != null && !uriStr.isEmpty())
+                    ? Uri.parse(uriStr)
+                    : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (uri == null) {
+                call.resolve();
+                return;
+            }
+            previewPlayer = new android.media.MediaPlayer();
+            previewPlayer.setDataSource(ctx, uri);
+            previewPlayer.setAudioAttributes(
+                    new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+            );
+            previewPlayer.setLooping(false);
+            previewPlayer.prepare();
+            previewPlayer.start();
+            call.resolve();
+        } catch (Throwable t) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void stopPreviewRingtone(PluginCall call) {
+        stopPreviewInternal();
+        call.resolve();
+    }
+
+    private void stopPreviewInternal() {
+        if (previewPlayer != null) {
+            try {
+                previewPlayer.stop();
+                previewPlayer.release();
+            } catch (Throwable ignored) {
+            }
+            previewPlayer = null;
+        }
+    }
 
     private static int pendingFlags() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

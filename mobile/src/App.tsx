@@ -41,17 +41,22 @@ import {
   getAlarmPermissionStatus,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
+  listAvailableRingtones,
   pickAlarmRingtone,
+  previewRingtoneItem,
   requestAlarmPermissions,
   requestOrOpenAlarmPermission,
+  saveSelectedRingtone,
   scheduleTestAlarm5Sec,
   setAlarmVibrate,
   setupNativeNotifications,
   startRingtone,
+  stopPreviewRingtone,
   stopRingtone,
   syncNativeAlarms,
   type AlarmPermissionKey,
   type AlarmPermissionStatus,
+  type RingtoneItem,
   type ScheduledAlarmGuardInfo,
 } from './notifications';
 
@@ -60,7 +65,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.8.9';
+const APP_VERSION = 'v0.9.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -109,7 +114,11 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [permStatus, setPermStatus] = useState<AlarmPermissionStatus | null>(null);
   const [ringtoneName, setRingtoneName] = useState('系统默认闹钟铃声');
+  const [ringtoneUri, setRingtoneUri] = useState('');
   const [ringtoneVibrate, setRingtoneVibrate] = useState(true);
+  const [showRingtoneModal, setShowRingtoneModal] = useState(false);
+  const [ringtoneList, setRingtoneList] = useState<RingtoneItem[]>([]);
+  const [ringtoneHasNative, setRingtoneHasNative] = useState(true);
   const [guardInfo, setGuardInfo] = useState<ScheduledAlarmGuardInfo>({ count: 0 });
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
   const [remoteVer, setRemoteVer] = useState<{
@@ -192,6 +201,7 @@ export default function App() {
     ]);
     setPermStatus(st);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
+    setRingtoneUri(rt.uri || '');
     setRingtoneVibrate(rt.vibrate);
     setGuardInfo(guard);
   }, []);
@@ -1887,11 +1897,10 @@ export default function App() {
                   className="btn btn-soft"
                   style={{ padding: '6px 12px', fontSize: 12 }}
                   onClick={() =>
-                    void pickAlarmRingtone().then((res) => {
-                      if (res) {
-                        setRingtoneName(res.name || '自定义铃声');
-                        showToast(`闹铃铃声已设为：${res.name}`);
-                      }
+                    void listAvailableRingtones().then(({ items, hasNativeList }) => {
+                      setRingtoneList(items);
+                      setRingtoneHasNative(hasNativeList);
+                      setShowRingtoneModal(true);
                     })
                   }
                 >
@@ -2273,6 +2282,96 @@ export default function App() {
         </div>
         );
       })()}
+
+      {/* 闹铃铃声选择抽屉（支持系统全部铃声枚举 + 即时试听） */}
+      {showRingtoneModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            void stopPreviewRingtone();
+            setShowRingtoneModal(false);
+          }}
+        >
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>选择闹铃铃声</h3>
+              <button
+                className="btn btn-soft"
+                style={{ padding: '5px 10px', fontSize: 11.5 }}
+                onClick={() => {
+                  void stopPreviewRingtone();
+                  void pickAlarmRingtone().then((res) => {
+                    if (res) {
+                      setRingtoneName(res.name || '自定义铃声');
+                      setRingtoneUri(res.uri || '');
+                      setShowRingtoneModal(false);
+                      showToast(`已设为：${res.name}`);
+                    } else {
+                      showToast('未获取到系统铃声选择器，请直接在下方列表中试听选择');
+                    }
+                  });
+                }}
+              >
+                更多系统铃声
+              </button>
+            </div>
+            {!ringtoneHasNative && (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--orange)',
+                  background: 'var(--orange-soft)',
+                  padding: '7px 10px',
+                  borderRadius: 10,
+                  marginBottom: 8,
+                }}
+              >
+                提示：安装最新 1.9.1 安卓安装包后，此处会自动读取手机全部系统闹铃声。
+              </div>
+            )}
+            <div style={{ maxHeight: '46vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {ringtoneList.map((item) => {
+                const active = item.name === ringtoneName && item.uri === ringtoneUri;
+                return (
+                  <button
+                    key={`${item.name}-${item.uri}`}
+                    className={`btn ${active ? 'btn-primary' : 'btn-soft'}`}
+                    style={{
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      fontSize: 13.5,
+                    }}
+                    onClick={() => {
+                      setRingtoneUri(item.uri);
+                      setRingtoneName(item.name);
+                      void previewRingtoneItem(item.uri);
+                      void saveSelectedRingtone(item.uri, item.name);
+                      showToast(`正在试听并已选中：${item.name}`);
+                    }}
+                  >
+                    <span>🔔 {item.name}</span>
+                    <span style={{ fontSize: 11.5, opacity: 0.85 }}>{active ? '✓ 当前' : '试听'}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  void stopPreviewRingtone();
+                  setShowRingtoneModal(false);
+                  showToast(`闹铃铃声已保存：${ringtoneName}`);
+                }}
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 身体档案抽屉（含实时 BMI / BMR / 活动强度 / 目标体重 / 饮水 / 饮食禁忌） */}
       {showProfileModal && (() => {

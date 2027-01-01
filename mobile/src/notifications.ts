@@ -24,6 +24,11 @@ export type ScheduledAlarmGuardInfo = {
   exact?: boolean;
 };
 
+export type RingtoneItem = {
+  name: string;
+  uri: string;
+};
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
@@ -31,6 +36,10 @@ interface NativeAlarmPluginInterface {
   openPermissionSettings?(opts: { type: AlarmPermissionKey }): Promise<void>;
   getRingtoneSettings?(): Promise<RingtoneSettings>;
   pickAlarmRingtone?(): Promise<{ uri: string; name: string }>;
+  listSystemRingtones?(): Promise<{ items: RingtoneItem[] }>;
+  setAlarmRingtone?(opts: { uri: string; name: string }): Promise<{ uri: string; name: string }>;
+  previewRingtone?(opts: { uri: string }): Promise<void>;
+  stopPreviewRingtone?(): Promise<void>;
   setAlarmVibrate?(opts: { enabled: boolean }): Promise<{ vibrate: boolean }>;
   getScheduledAlarmsInfo?(): Promise<ScheduledAlarmGuardInfo>;
 }
@@ -154,9 +163,77 @@ export async function getScheduledAlarmsInfo(): Promise<ScheduledAlarmGuardInfo>
   return { count: 0 };
 }
 
+export const BUILTIN_WEB_RINGTONES: RingtoneItem[] = [
+  { name: '系统默认闹钟铃声', uri: '' },
+  { name: '清脆铃铛 (内置)', uri: 'builtin:bell' },
+  { name: '柔和晨光 (内置)', uri: 'builtin:morning' },
+  { name: '经典滴滴声 (内置)', uri: 'builtin:classic' },
+];
+
+/** 枚举手机系统闹钟铃声列表；若当前壳版本较旧则回退内置铃声列表。 */
+export async function listAvailableRingtones(): Promise<{ items: RingtoneItem[]; hasNativeList: boolean }> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.listSystemRingtones) {
+    try {
+      const res = await NativeAlarm.listSystemRingtones();
+      if (res && Array.isArray(res.items) && res.items.length > 0) {
+        return {
+          items: [{ name: '系统默认闹钟铃声', uri: '' }, ...res.items],
+          hasNativeList: true,
+        };
+      }
+    } catch {
+      // 旧版壳不支持时降级
+    }
+  }
+  return { items: BUILTIN_WEB_RINGTONES, hasNativeList: false };
+}
+
+/** 试听指定铃声（支持系统 URI 与内置铃声）。 */
+export async function previewRingtoneItem(uri: string): Promise<void> {
+  stopRingtone();
+  if (Capacitor.isNativePlatform() && NativeAlarm.previewRingtone && !uri.startsWith('builtin:')) {
+    try {
+      await NativeAlarm.previewRingtone({ uri });
+      return;
+    } catch {
+      // 忽略并走内置试听
+    }
+  }
+  startRingtone();
+  window.setTimeout(stopRingtone, 2200);
+}
+
+/** 停止铃声试听。 */
+export async function stopPreviewRingtone(): Promise<void> {
+  stopRingtone();
+  if (Capacitor.isNativePlatform() && NativeAlarm.stopPreviewRingtone) {
+    try {
+      await NativeAlarm.stopPreviewRingtone();
+    } catch {
+      // 忽略
+    }
+  }
+}
+
+/** 保存所选铃声。 */
+export async function saveSelectedRingtone(uri: string, name: string): Promise<{ uri: string; name: string }> {
+  localStorage.setItem('lifeledger_ringtone_uri', uri);
+  localStorage.setItem('lifeledger_ringtone_name', name);
+  if (Capacitor.isNativePlatform() && NativeAlarm.setAlarmRingtone) {
+    try {
+      return await NativeAlarm.setAlarmRingtone({ uri, name });
+    } catch {
+      // 旧壳降级
+    }
+  }
+  return { uri, name };
+}
+
 /** 读取当前闹钟铃声与震动配置。 */
 export async function getRingtoneSettings(): Promise<RingtoneSettings> {
-  const fallback: RingtoneSettings = { uri: '', name: '系统默认闹钟铃声', vibrate: true };
+  const localUri = localStorage.getItem('lifeledger_ringtone_uri') || '';
+  const localName = localStorage.getItem('lifeledger_ringtone_name') || '系统默认闹钟铃声';
+  const fallback: RingtoneSettings = { uri: localUri, name: localName, vibrate: true };
   if (!Capacitor.isNativePlatform()) return fallback;
   try {
     if (NativeAlarm.getRingtoneSettings) {
