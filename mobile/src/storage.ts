@@ -273,6 +273,14 @@ export const store = {
     if (getRunMode() === 'online' && isCustomBackend()) return api.createAlarm(data);
     const db = loadLocal();
     const startIso = data.remind_at.replace(' ', 'T');
+    // 防止重复创建完全相同时间与标题的未完成日程
+    const duplicate = db.alarms.find(
+      (a) =>
+        (a.status === 'pending' || a.status === 'snoozed') &&
+        a.title === data.title &&
+        a.remind_at.slice(0, 16) === startIso.slice(0, 16),
+    );
+    if (duplicate) return duplicate;
     const pad = (n: number) => String(n).padStart(2, '0');
     let endIso = data.end_at ? data.end_at.replace(' ', 'T') : '';
     if (!endIso) {
@@ -812,12 +820,23 @@ export const store = {
           ? `今晚做「${dinnerRecipe.dish_name.split('配')[0]}」，需买：${groceryChecklist.join('、')}`
           : '冰箱食材已齐，可顺路补充水果或鸡蛋';
 
-      // 为特产代销、跑单与买菜等日程附带可勾选子任务清单
+      // 为特产代销、跑单与买菜等日程附带可勾选子任务清单，并严格跳过已冲突的时段
+      let addedCount = 0;
+      let skippedConflictCount = 0;
       for (const [h, m, eh, em, title, description, task_type, tx_type, category] of picked) {
         const t = new Date(baseDate);
         t.setHours(h, m, 0, 0);
         const et = new Date(baseDate);
         et.setHours(eh, em, 0, 0);
+        const startIso = toIso(t);
+        const endIso = toIso(et);
+
+        // 若该时段已与现有未完成日程时间冲突，则不重复硬排
+        if (this.findConflicts(null, startIso, endIso).length > 0) {
+          skippedConflictCount += 1;
+          continue;
+        }
+
         const finalDesc = task_type === 'grocery' ? groceryDesc : description;
         const subtasks: SubTask[] =
           task_type === 'grocery'
@@ -832,7 +851,7 @@ export const store = {
                   { id: 'st2', title: '发给厂家对接人确认一件代发', done: false },
                   { id: 'st3', title: '回填快递单号并记入代销利润', done: false },
                 ]
-              : title.includes('跑单收工')
+              : title.includes('跑单')
                 ? [
                     { id: 'st1', title: '核对本时段跑单总流水', done: false },
                     { id: 'st2', title: '记入账本并检查电瓶/油量', done: false },
@@ -844,17 +863,26 @@ export const store = {
           task_type,
           priority: task_type === 'bill' ? 'high' : 'medium',
           subtasks,
-          remind_at: toIso(t),
-          end_at: toIso(et),
+          remind_at: startIso,
+          end_at: endIso,
           tx_type,
           category,
         });
+        addedCount += 1;
+      }
+      if (addedCount === 0) {
+        return {
+          action: 'plan_day',
+          message: `当前时段均已有安排（跳过 ${skippedConflictCount} 项冲突），如需重排请点「清空重排」`,
+        };
       }
       return {
         action: 'plan_day',
         message: useTomorrow
-          ? `今日时段已过，已为你排好明日全天 ${picked.length} 项日常！`
-          : `已为你排好今日剩余 ${picked.length} 项专属日常（已自动跳过过点时段）！`,
+          ? `今日时段已过，已为你排好明日 ${addedCount} 项日常！`
+          : skippedConflictCount > 0
+            ? `已补充排入 ${addedCount} 项空闲时段（自动避开 ${skippedConflictCount} 项冲突）`
+            : `已为你排好今日剩余 ${addedCount} 项完整起居与工作日常！`,
       };
     }
 
