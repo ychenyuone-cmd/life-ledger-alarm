@@ -31,7 +31,6 @@ import {
   type UserProfile,
 } from './api';
 import {
-  exportLocalBackup,
   getRunMode,
   setRunMode,
   store,
@@ -39,6 +38,8 @@ import {
   type DailyBrief,
 } from './storage';
 import {
+  requestAlarmPermissions,
+  scheduleTestAlarm5Sec,
   setupNativeNotifications,
   startRingtone,
   stopRingtone,
@@ -50,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.4.1';
+const APP_VERSION = 'v0.4.2';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -1031,26 +1032,39 @@ export default function App() {
             />
             <div className="btn-row">
               <button
-                className="btn btn-primary"
+                className="btn btn-green"
                 style={{ flex: 1 }}
-                onClick={() => {
-                  setApiBase(serverInput);
-                  void refreshAll();
-                }}
+                onClick={() =>
+                  void requestAlarmPermissions().then((ok) =>
+                    showToast(ok ? '通知与闹铃权限已开启' : '请在手机系统设置中允许通知权限'),
+                  )
+                }
               >
-                保存地址
+                开启通知权限
               </button>
               <button
                 className="btn btn-orange"
+                style={{ flex: 1 }}
+                onClick={() =>
+                  void scheduleTestAlarm5Sec().then((ok) =>
+                    showToast(ok ? '已设好 5 秒后测试闹铃，可切回桌面测试' : '请先允许通知权限'),
+                  )
+                }
+              >
+                测 5 秒后闹铃
+              </button>
+            </div>
+            <div className="btn-row">
+              <button
+                className="btn btn-soft"
+                style={{ flex: 1 }}
                 onClick={() => {
                   startRingtone();
                   window.setTimeout(stopRingtone, 2500);
                 }}
               >
-                试听闹铃
+                试听前台铃声
               </button>
-            </div>
-            <div className="btn-row">
               <button
                 className="btn btn-soft"
                 style={{ flex: 1 }}
@@ -1063,18 +1077,6 @@ export default function App() {
                 }
               >
                 <Sparkles size={15} /> 生成跑单+代销日程
-              </button>
-              <button
-                className="btn btn-soft"
-                onClick={() => {
-                  const blob = new Blob([exportLocalBackup()], { type: 'application/json' });
-                  const a = document.createElement('a');
-                  a.href = URL.createObjectURL(blob);
-                  a.download = `lifeledger-local-${currentMonth}.json`;
-                  a.click();
-                }}
-              >
-                导出备份
               </button>
             </div>
           </div>
