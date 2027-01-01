@@ -51,8 +51,8 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.3.2';
-const REPO_ACTIONS_URL = 'https://github.com/ychenyuone-cmd/life-ledger-alarm/actions';
+const APP_VERSION = 'v0.3.3';
+const REPO_ACTIONS_URL = 'https://life-ledger-alarm.vercel.app';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -929,11 +929,11 @@ export default function App() {
               <button
                 className="btn btn-primary"
                 onClick={() => {
-                  showToast('正在打开云端构建页，下载最新绿色构建包即可');
-                  window.open(REPO_ACTIONS_URL, '_blank');
+                  showToast('正在从云端同步最新界面…');
+                  window.setTimeout(() => window.location.reload(), 500);
                 }}
               >
-                检查更新
+                刷新最新版
               </button>
             </div>
           </div>

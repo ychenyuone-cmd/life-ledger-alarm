@@ -143,8 +143,8 @@ function calcTargets(profile: Omit<UserProfile, 'targets'>): UserProfile['target
 export function getRunMode(): AppRunMode {
   const saved = localStorage.getItem(MODE_KEY);
   if (saved === 'local' || saved === 'online') return saved;
-  // 手机原生 APK 首次打开且未填写后端地址时，默认使用本地离线模式
-  if (Capacitor.isNativePlatform() && !getApiBase()) {
+  // 未手动填写后端 API 地址时（含原生 APK 与 Vercel 静态托管），默认使用纯本地模式
+  if (!getApiBase()) {
     return 'local';
   }
   return 'online';

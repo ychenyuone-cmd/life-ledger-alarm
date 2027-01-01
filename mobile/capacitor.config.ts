@@ -2,10 +2,11 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.lifeledger.alarm',
-  appName: '记账闹铃',
+  appName: '小满生活',
   webDir: 'dist',
   server: {
-    androidScheme: 'http',
+    url: 'https://life-ledger-alarm.vercel.app',
+    androidScheme: 'https',
     cleartext: true,
   },
   plugins: {
