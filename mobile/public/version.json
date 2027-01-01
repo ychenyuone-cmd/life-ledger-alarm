@@ -1,6 +1,6 @@
 {
-  "webVersion": "v0.9.14",
-  "apkVersion": "1.9.7",
+  "webVersion": "v0.9.15",
+  "apkVersion": "1.9.8",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 1.9.7/v0.9.14：新增体重健康指标与记录、日程与账单分类筛选、本地4位隐私锁，全面禁用ADB备份与明文HTTP传输"
+  "notes": "升级 1.9.8/v0.9.15：启用固定签名证书 debug.keystore，后续升级APK永久支持直接覆盖安装，彻底告别冲突卸载丢数据"
 }
