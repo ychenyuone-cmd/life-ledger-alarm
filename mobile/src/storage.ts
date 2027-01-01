@@ -63,12 +63,50 @@ function defaultLocalState(): LocalStoreState {
 }
 
 function loadLocal(): LocalStoreState {
+  const base = defaultLocalState();
   try {
     const raw = localStorage.getItem(LOCAL_DB_KEY);
-    if (!raw) return defaultLocalState();
-    return { ...defaultLocalState(), ...JSON.parse(raw) };
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<LocalStoreState>;
+    const alarms = Array.isArray(parsed.alarms)
+      ? parsed.alarms.map((a, idx) => ({
+          ...a,
+          id: typeof a.id === 'number' ? a.id : idx + 1,
+          title: typeof a.title === 'string' ? a.title : '日常事项',
+          description: typeof a.description === 'string' ? a.description : '',
+          task_type: a.task_type || 'general',
+          remind_at: typeof a.remind_at === 'string' ? a.remind_at : '',
+          status: a.status || 'pending',
+          snooze_minutes: typeof a.snooze_minutes === 'number' ? a.snooze_minutes : 10,
+          remind_count: typeof a.remind_count === 'number' ? a.remind_count : 0,
+        }))
+      : base.alarms;
+    const transactions = Array.isArray(parsed.transactions)
+      ? parsed.transactions.map((t, idx) => ({
+          ...t,
+          id: typeof t.id === 'number' ? t.id : idx + 1,
+          tx_type: (t.tx_type === 'income' ? 'income' : 'expense') as 'income' | 'expense',
+          amount: Number(t.amount) || 0,
+          category: typeof t.category === 'string' ? t.category : '其他',
+          account: typeof t.account === 'string' ? t.account : '微信',
+          note: typeof t.note === 'string' ? t.note : '',
+          tx_time: typeof t.tx_time === 'string' ? t.tx_time : '',
+        }))
+      : base.transactions;
+    return {
+      ...base,
+      ...parsed,
+      alarms,
+      transactions,
+      pantry: Array.isArray(parsed.pantry) ? parsed.pantry : base.pantry,
+      seasonings: Array.isArray(parsed.seasonings) ? parsed.seasonings : base.seasonings,
+      cookware: Array.isArray(parsed.cookware) ? parsed.cookware : base.cookware,
+      mealLogs: Array.isArray(parsed.mealLogs) ? parsed.mealLogs : base.mealLogs,
+      budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : base.budgets,
+      profile: parsed.profile && typeof parsed.profile === 'object' ? { ...base.profile, ...parsed.profile } : base.profile,
+    };
   } catch {
-    return defaultLocalState();
+    return base;
   }
 }
 

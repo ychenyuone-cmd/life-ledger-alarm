@@ -1,6 +1,6 @@
 {
-  "webVersion": "v1.0.4",
+  "webVersion": "v1.0.5",
   "apkVersion": "2.0.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "升级 v1.0.4：拆分「身体需求与小知识」与「我的冰箱」，个人健康专注体态与健康知识，冰箱模块专注食材存放与采购"
+  "notes": "修复 v1.0.5：新增全局ErrorBoundary防白屏、index.html加载超时自救刷新、历史数据自动清洗兼容，彻底杜绝白板"
 }
