@@ -52,7 +52,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.2';
+const APP_VERSION = 'v0.6.3';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -1928,25 +1928,21 @@ export default function App() {
               onChange={(e) => setAdjustDesc(e.target.value)}
             />
 
-            <div className="row-between" style={{ marginTop: 12 }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的开始时间</div>
-                <input
-                  className="input"
-                  type="datetime-local"
-                  value={adjustTime}
-                  onChange={(e) => setAdjustTime(e.target.value)}
-                />
-              </div>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的结束时间</div>
-                <input
-                  className="input"
-                  type="datetime-local"
-                  value={adjustEndTime}
-                  onChange={(e) => setAdjustEndTime(e.target.value)}
-                />
-              </div>
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>新的开始时间</div>
+              <input
+                className="input"
+                type="datetime-local"
+                value={adjustTime}
+                onChange={(e) => setAdjustTime(e.target.value)}
+              />
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>新的结束时间</div>
+              <input
+                className="input"
+                type="datetime-local"
+                value={adjustEndTime}
+                onChange={(e) => setAdjustEndTime(e.target.value)}
+              />
             </div>
 
             {detectedConflicts.length > 0 && (
@@ -2195,25 +2191,21 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div className="row-between" style={{ marginTop: 12 }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>开始时间</div>
-                <input
-                  className="input"
-                  type="datetime-local"
-                  value={alarmTime}
-                  onChange={(e) => setAlarmTime(e.target.value)}
-                />
-              </div>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>结束时间</div>
-                <input
-                  className="input"
-                  type="datetime-local"
-                  value={alarmEndTime}
-                  onChange={(e) => setAlarmEndTime(e.target.value)}
-                />
-              </div>
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>开始时间</div>
+              <input
+                className="input"
+                type="datetime-local"
+                value={alarmTime}
+                onChange={(e) => setAlarmTime(e.target.value)}
+              />
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>结束时间</div>
+              <input
+                className="input"
+                type="datetime-local"
+                value={alarmEndTime}
+                onChange={(e) => setAlarmEndTime(e.target.value)}
+              />
             </div>
             <div className="row-between" style={{ marginTop: 10 }}>
               <div className="chip-group" style={{ marginTop: 0 }}>

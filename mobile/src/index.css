@@ -432,6 +432,9 @@ body {
 
 .input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: var(--surface-soft);
   border: 1px solid var(--border);
   border-radius: 14px;
