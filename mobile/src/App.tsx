@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.4.2';
+const APP_VERSION = 'v0.4.3';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 
@@ -497,10 +497,16 @@ export default function App() {
                   alarm.status !== 'done' && new Date(alarm.remind_at).getTime() <= Date.now();
                 const scene = SCENE_META[alarm.task_type] || SCENE_META.general;
                 const timeStr = alarm.remind_at.replace('T', ' ').slice(11, 16);
+                const datePart = alarm.remind_at.slice(0, 10);
+                const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+                  .toISOString()
+                  .slice(0, 10);
+                const dayLabel = datePart === todayIso ? '今天' : datePart.slice(5);
                 const isLast = idx === alarms.length - 1;
                 return (
                   <div key={alarm.id} className="tl-row">
                     <div className="tl-axis">
+                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>{dayLabel}</span>
                       <span className="tl-time">{timeStr}</span>
                       <span
                         className={`tl-dot ${

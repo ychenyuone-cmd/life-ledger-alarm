@@ -51,27 +51,41 @@ export default function handler(req, res) {
   }
 
   if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
-    const now = new Date();
+    const nowUtc = Date.now() + 8 * 3600 * 1000;
+    const now = new Date(nowUtc);
     const pad = (n) => String(n).padStart(2, '0');
-    const fmt = (h, m) => {
-      const t = new Date(now.getTime() + 8 * 3600 * 1000);
-      t.setUTCHours(h, m, 0, 0);
-      if (t.getTime() <= now.getTime() + 8 * 3600 * 1000) t.setUTCDate(t.getUTCDate() + 1);
-      return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}T${pad(h)}:${pad(m)}:00`;
-    };
-    const alarms = [
-      { title: '特产代销：选品发圈/店铺上新', description: '上午黄金浏览时段，发1-2款高转化特产图文', task_type: 'general', remind_at: fmt(9, 30) },
-      { title: '错峰早午饭（营养备战午高峰）', description: '吃好优质蛋白+主食，避免午高峰低血糖', task_type: 'meal', remind_at: fmt(10, 45) },
-      { title: '午高峰跑单收工与记账', description: '11:15-14:00 午高峰冲单结束，记得记录本时段跑单收入', task_type: 'bill', remind_at: fmt(14, 0), tx_type: 'income', category: '跑单收入' },
-      { title: '特产代销：核对订单发厂家一件代发', description: '趁下午厂家截单前提交订单并记录代销利润', task_type: 'bill', remind_at: fmt(14, 40), tx_type: 'income', category: '特产代销' },
-      { title: '晚高峰前顺路买菜', description: '买菜完成后可一键入库冰箱并记账', task_type: 'grocery', remind_at: fmt(16, 40) },
-      { title: '晚高峰跑单收工与记账', description: '17:30-20:30 晚高峰结束，记得记录晚高峰跑单收入', task_type: 'bill', remind_at: fmt(20, 30), tx_type: 'income', category: '跑单收入' },
-      { title: '快手营养晚餐提醒', description: '结合冰箱食材15分钟做顿热饭，注意补蔬菜', task_type: 'meal', remind_at: fmt(20, 50) },
-      { title: '全天账单与代销售后复盘', description: '核对跑单/代销总利润、油电成本与明日备货', task_type: 'general', remind_at: fmt(22, 0) },
+    const template = [
+      [9, 30, '特产代销：选品发圈/店铺上新', '上午黄金浏览时段，发1-2款高转化特产图文', 'general'],
+      [10, 45, '错峰早午饭（营养备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal'],
+      [14, 0, '午高峰跑单收工与记账', '11:15-14:00 午高峰冲单结束，记得记录本时段跑单收入', 'bill', 'income', '跑单收入'],
+      [14, 40, '特产代销：核对订单发厂家一件代发', '趁下午厂家截单前提交订单并记录代销利润', 'bill', 'income', '特产代销'],
+      [16, 40, '晚高峰前顺路买菜', '买菜完成后可一键入库冰箱并记账', 'grocery'],
+      [20, 30, '晚高峰跑单收工与记账', '17:30-20:30 晚高峰结束，记得记录晚高峰跑单收入', 'bill', 'income', '跑单收入'],
+      [20, 50, '快手营养晚餐提醒', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal'],
+      [22, 0, '全天账单与代销售后复盘', '核对跑单/代销总利润、油电成本与明日备货', 'general'],
     ];
+    const upcomingToday = template.filter(([h, m]) => {
+      const t = new Date(nowUtc);
+      t.setUTCHours(h, m, 0, 0);
+      return t.getTime() > nowUtc;
+    });
+    const useTomorrow = upcomingToday.length === 0;
+    const base = new Date(nowUtc);
+    if (useTomorrow) base.setUTCDate(base.getUTCDate() + 1);
+    const picked = useTomorrow ? template : upcomingToday;
+    const dateStr = `${base.getUTCFullYear()}-${pad(base.getUTCMonth() + 1)}-${pad(base.getUTCDate())}`;
+    const alarms = picked.map(([h, m, title, description, task_type, tx_type, category]) => ({
+      title,
+      description,
+      task_type,
+      remind_at: `${dateStr}T${pad(h)}:${pad(m)}:00`,
+      ...(tx_type ? { tx_type, category } : {}),
+    }));
     return res.status(200).json({
       action: 'plan_day',
-      message: `云端 AI 已为你排好 ${alarms.length} 项专属日常（午晚高峰跑单+特产代销+饮食）`,
+      message: useTomorrow
+        ? `今日时段已过，已为你排好明日 ${alarms.length} 项日常`
+        : `已排好今日剩余 ${alarms.length} 项专属日常（已跳过过点时段）`,
       alarms,
     });
   }

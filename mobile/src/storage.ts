@@ -290,7 +290,11 @@ export const store = {
   async listAlarms(): Promise<AlarmItem[]> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.listAlarms();
     const db = loadLocal();
-    return [...db.alarms].sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0));
+    return [...db.alarms].sort((a, b) => {
+      const doneDiff = (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0);
+      if (doneDiff !== 0) return doneDiff;
+      return a.remind_at.localeCompare(b.remind_at);
+    });
   },
 
   async createAlarm(data: {
@@ -594,30 +598,47 @@ export const store = {
       }
     }
 
-    // 本地离线模式同样支持：午晚高峰跑单 + 特产一件代销 + 科学饮食全天规划
+    // 本地离线模式同样支持：午晚高峰跑单 + 特产一件代销 + 科学饮食（仅排尚未过点的时段）
     if (/(安排|规划|一天|日常|计划)/.test(text) && !/花了?\d+/.test(text)) {
       const now = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
-      const fmtDay = (base: Date, h: number, m: number) => {
-        const target = new Date(base);
-        target.setHours(h, m, 0, 0);
-        if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
-        return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(h)}:${pad(m)}:00`;
-      };
-      const items: Array<[string, string, TaskType, string, 'income' | undefined, string | undefined]> = [
-        ['特产代销：选品发圈/店铺上新', '上午黄金浏览时段，发1-2款高转化特产图文', 'general', fmtDay(now, 9, 30), undefined, undefined],
-        ['错峰早午饭（营养备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal', fmtDay(now, 10, 45), undefined, undefined],
-        ['午高峰跑单收工与记账', '11:15-14:00 午高峰冲单结束，记得记录本时段跑单收入', 'bill', fmtDay(now, 14, 0), 'income', '跑单收入'],
-        ['特产代销：核对订单发厂家一件代发', '趁下午厂家截单前提交订单并记录代销利润', 'bill', fmtDay(now, 14, 40), 'income', '特产代销'],
-        ['晚高峰前顺路买菜', '买菜完成后可一键入库冰箱并记账', 'grocery', fmtDay(now, 16, 40), undefined, undefined],
-        ['晚高峰跑单收工与记账', '17:30-20:30 晚高峰结束，记得记录晚高峰跑单收入', 'bill', fmtDay(now, 20, 30), 'income', '跑单收入'],
-        ['快手营养晚餐提醒', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', fmtDay(now, 20, 50), undefined, undefined],
-        ['全天账单与代销售后复盘', '核对跑单/代销总利润、油电成本与明日备货', 'general', fmtDay(now, 22, 0), undefined, undefined],
+      const toIso = (d: Date) =>
+        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+
+      const template: Array<[number, number, string, string, TaskType, 'income' | undefined, string | undefined]> = [
+        [9, 30, '特产代销：选品发圈/店铺上新', '上午黄金浏览时段，发1-2款高转化特产图文', 'general', undefined, undefined],
+        [10, 45, '错峰早午饭（营养备战午高峰）', '吃好优质蛋白+主食，避免午高峰低血糖', 'meal', undefined, undefined],
+        [14, 0, '午高峰跑单收工与记账', '11:15-14:00 午高峰冲单结束，记得记录本时段跑单收入', 'bill', 'income', '跑单收入'],
+        [14, 40, '特产代销：核对订单发厂家一件代发', '趁下午厂家截单前提交订单并记录代销利润', 'bill', 'income', '特产代销'],
+        [16, 40, '晚高峰前顺路买菜', '买菜完成后可一键入库冰箱并记账', 'grocery', undefined, undefined],
+        [20, 30, '晚高峰跑单收工与记账', '17:30-20:30 晚高峰结束，记得记录晚高峰跑单收入', 'bill', 'income', '跑单收入'],
+        [20, 50, '快手营养晚餐提醒', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', undefined, undefined],
+        [22, 0, '全天账单与代销售后复盘', '核对跑单/代销总利润、油电成本与明日备货', 'general', undefined, undefined],
       ];
-      for (const [title, description, task_type, remind_at, tx_type, category] of items) {
-        await this.createAlarm({ title, description, task_type, remind_at, tx_type, category });
+
+      // 只挑选今天当前时间之后的节点；若今天所有节点都已过（22点后），则排明天全天
+      const upcomingToday = template.filter(([h, m]) => {
+        const t = new Date(now);
+        t.setHours(h, m, 0, 0);
+        return t.getTime() > now.getTime();
+      });
+
+      const baseDate = new Date(now);
+      const useTomorrow = upcomingToday.length === 0;
+      if (useTomorrow) baseDate.setDate(baseDate.getDate() + 1);
+      const picked = useTomorrow ? template : upcomingToday;
+
+      for (const [h, m, title, description, task_type, tx_type, category] of picked) {
+        const t = new Date(baseDate);
+        t.setHours(h, m, 0, 0);
+        await this.createAlarm({ title, description, task_type, remind_at: toIso(t), tx_type, category });
       }
-      return { action: 'plan_day', message: '已为你排好 8 项专属日常（午晚高峰跑单+特产代销+饮食）！' };
+      return {
+        action: 'plan_day',
+        message: useTomorrow
+          ? `今日时段已过，已为你排好明日全天 ${picked.length} 项日常！`
+          : `已为你排好今日剩余 ${picked.length} 项专属日常（已自动跳过过点时段）！`,
+      };
     }
 
     if (/(提醒|闹铃|闹钟|买菜|吃饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
