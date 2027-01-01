@@ -34,7 +34,27 @@ export interface LedgerSummary {
   }>;
 }
 
-export type TaskType = 'general' | 'grocery' | 'meal' | 'bill';
+export type TaskType =
+  | 'wakeup'
+  | 'sleep'
+  | 'breakfast'
+  | 'lunch'
+  | 'dinner'
+  | 'delivery'
+  | 'resale'
+  | 'grocery'
+  | 'chores'
+  | 'general'
+  | 'meal'
+  | 'bill';
+
+export interface AlarmFeedback {
+  rating?: number;
+  summary?: string;
+  tags?: string[];
+  finished_on_time?: boolean;
+  recorded_at?: string;
+}
 
 export interface SubTask {
   id: string;
@@ -61,6 +81,7 @@ export interface AlarmItem {
   tx_type: 'expense' | 'income' | null;
   category: string | null;
   completed_at: string | null;
+  feedback?: AlarmFeedback;
 }
 
 export interface PantryItem {
@@ -255,6 +276,7 @@ export const api = {
       carbs_g?: number;
       fat_g?: number;
       veggies_g?: number;
+      feedback?: AlarmFeedback;
     },
   ) =>
     request(`/api/alarms/${id}/complete`, {

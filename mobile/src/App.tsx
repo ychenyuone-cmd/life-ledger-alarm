@@ -22,6 +22,7 @@ import {
 import {
   getApiBase,
   setApiBase,
+  type AlarmFeedback,
   type AlarmItem,
   type LedgerSummary,
   type MealOption,
@@ -38,6 +39,7 @@ import {
   exportLocalBackup,
   getRunMode,
   importLocalBackup,
+  inferTaskTypeFromText,
   parseWrapUpSmartText,
   previewAiCommand,
   pullSnapshotFromPc,
@@ -47,6 +49,7 @@ import {
   store,
   syncSettingsSnapshot,
   testPcConnection,
+  type AchievementStats,
   type AiProposal,
   type AppRunMode,
   type DailyBrief,
@@ -61,6 +64,7 @@ import {
   downloadAndInstallApk,
   getAlarmPermissionStatus,
   getCachedUpdateApk,
+  getCategoryRingtones,
   getLlmConfig,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
@@ -78,6 +82,7 @@ import {
   saveWebDavConfig,
   scheduleTestAlarm5Sec,
   setAlarmVibrate,
+  setCategoryRingtone,
   setupNativeNotifications,
   startRingtone,
   stopPreviewRingtone,
@@ -95,7 +100,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.5.0';
+const APP_VERSION = 'v2.6.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -103,11 +108,52 @@ type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
 
 const SCENE_META: Record<TaskType, { label: string; cls: string }> = {
-  grocery: { label: '买菜采购', cls: 'tag-grocery' },
-  meal: { label: '膳食提醒', cls: 'tag-meal' },
-  bill: { label: '收支账单', cls: 'tag-bill' },
-  general: { label: '日常安排', cls: 'tag-general' },
+  wakeup: { label: '🌅 起床闹铃', cls: 'tag-wakeup' },
+  sleep: { label: '🌙 睡觉闹铃', cls: 'tag-sleep' },
+  breakfast: { label: '🥣 早饭提醒', cls: 'tag-breakfast' },
+  lunch: { label: '🍱 午饭提醒', cls: 'tag-lunch' },
+  dinner: { label: '🍲 晚饭提醒', cls: 'tag-dinner' },
+  delivery: { label: '🛵 跑单提醒', cls: 'tag-delivery' },
+  resale: { label: '📦 代销提醒', cls: 'tag-resale' },
+  grocery: { label: '🥬 买菜采购', cls: 'tag-grocery' },
+  chores: { label: '🧹 家务打理', cls: 'tag-chores' },
+  meal: { label: '🍽️ 膳食提醒', cls: 'tag-meal' },
+  bill: { label: '💰 收支账单', cls: 'tag-bill' },
+  general: { label: '📌 日常安排', cls: 'tag-general' },
 };
+
+const FINE_TASK_TYPES: Array<[TaskType, string, string]> = [
+  ['wakeup', '起床闹铃', '🌅'],
+  ['sleep', '睡觉闹铃', '🌙'],
+  ['breakfast', '早饭提醒', '🥣'],
+  ['lunch', '午饭提醒', '🍱'],
+  ['dinner', '晚饭提醒', '🍲'],
+  ['delivery', '跑单提醒', '🛵'],
+  ['resale', '特产代销', '📦'],
+  ['grocery', '买菜采购', '🥬'],
+  ['chores', '家务洗衣', '🧹'],
+  ['general', '日常事项', '📌'],
+];
+
+const FEEDBACK_TAGS_BY_TYPE: Record<string, string[]> = {
+  wakeup: ['准时起床', '精神饱满', '有点赖床', '先喝了温水'],
+  sleep: ['按时入睡', '放下手机', '今天充实', '略微熬夜'],
+  chores: ['干净整洁', '按时完成', '顺手收纳', '明天继续'],
+  general: ['顺利完成', '效率很高', '比预期快', '待继续跟进'],
+};
+
+interface AppDialogState {
+  mode: 'confirm' | 'prompt';
+  title: string;
+  message?: string;
+  placeholder?: string;
+  defaultValue?: string;
+  confirmText?: string;
+  cancelText?: string;
+  danger?: boolean;
+  inputType?: 'text' | 'number' | 'password';
+  onConfirm: (val: string) => void;
+}
 
 function offsetLocalIso(minutesLater: number): string {
   const d = new Date(Date.now() + minutesLater * 60000);
@@ -149,6 +195,17 @@ export default function App() {
   const [showRingtoneModal, setShowRingtoneModal] = useState(false);
   const [ringtoneList, setRingtoneList] = useState<RingtoneItem[]>([]);
   const [ringtoneHasNative, setRingtoneHasNative] = useState(true);
+  const [catRingtones, setCatRingtones] = useState<Record<string, { uri: string; name: string }>>({});
+  const [showCatRingtoneList, setShowCatRingtoneList] = useState(false);
+  const [ringtoneTargetType, setRingtoneTargetType] = useState<string>('');
+  const [appDialog, setAppDialog] = useState<AppDialogState | null>(null);
+  const [appDialogInput, setAppDialogInput] = useState('');
+  const [feedbackModalAlarm, setFeedbackModalAlarm] = useState<AlarmItem | null>(null);
+  const [feedbackRating, setFeedbackRating] = useState<number>(5);
+  const [feedbackTags, setFeedbackTags] = useState<string[]>([]);
+  const [feedbackNote, setFeedbackNote] = useState('');
+  const [wrapUpRating, setWrapUpRating] = useState<number>(5);
+  const [showAchievementModal, setShowAchievementModal] = useState(false);
   const [guardInfo, setGuardInfo] = useState<ScheduledAlarmGuardInfo>({ count: 0 });
   const [waterMl, setWaterMl] = useState(() => store.getWaterToday());
   const [weightLogs, setWeightLogs] = useState(() => store.listWeightLogs());
@@ -402,19 +459,21 @@ export default function App() {
   };
 
   const refreshPermissions = useCallback(async () => {
-    const [st, rt, guard, dav, llm, cached] = await Promise.all([
+    const [st, rt, guard, dav, llm, cached, catRt] = await Promise.all([
       getAlarmPermissionStatus(),
       getRingtoneSettings(),
       getScheduledAlarmsInfo(),
       getWebDavConfig(),
       getLlmConfig(),
       getCachedUpdateApk(),
+      getCategoryRingtones(),
     ]);
     setPermStatus(st);
     setCachedApk(cached.exists ? cached : null);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
     setRingtoneUri(rt.uri || '');
     setRingtoneVibrate(rt.vibrate);
+    setCatRingtones(catRt);
     setGuardInfo(guard);
     setWebDavUrl(dav.url || 'https://dav.jianguoyun.com/dav/');
     setWebDavUser(dav.username || '');
@@ -520,6 +579,161 @@ export default function App() {
     syncSettingsSnapshot();
   }, [dark]);
 
+  useEffect(() => {
+    const onBack = (ev: Event) => {
+      if (appDialog) {
+        ev.preventDefault();
+        setAppDialog(null);
+        return;
+      }
+      if (pendingAiProposal) {
+        ev.preventDefault();
+        setPendingAiProposal(null);
+        return;
+      }
+      if (showAgentChat) {
+        ev.preventDefault();
+        setShowAgentChat(false);
+        return;
+      }
+      if (showAchievementModal) {
+        ev.preventDefault();
+        setShowAchievementModal(false);
+        return;
+      }
+      if (feedbackModalAlarm) {
+        ev.preventDefault();
+        setFeedbackModalAlarm(null);
+        return;
+      }
+      if (showMealBuilder) {
+        ev.preventDefault();
+        setShowMealBuilder(false);
+        return;
+      }
+      if (showAddRecipe) {
+        ev.preventDefault();
+        setShowAddRecipe(false);
+        return;
+      }
+      if (showRingtoneModal) {
+        ev.preventDefault();
+        void stopPreviewRingtone();
+        setShowRingtoneModal(false);
+        setRingtoneTargetType('');
+        return;
+      }
+      if (showAddAlarm) {
+        ev.preventDefault();
+        setShowAddAlarm(false);
+        return;
+      }
+      if (showAddTx) {
+        ev.preventDefault();
+        setShowAddTx(false);
+        return;
+      }
+      if (editingTx) {
+        ev.preventDefault();
+        setEditingTx(null);
+        return;
+      }
+      if (adjustModalAlarm) {
+        ev.preventDefault();
+        setAdjustModalAlarm(null);
+        return;
+      }
+      if (wrapUpModalAlarm) {
+        ev.preventDefault();
+        setWrapUpModalAlarm(null);
+        return;
+      }
+      if (groceryModalAlarm) {
+        ev.preventDefault();
+        setGroceryModalAlarm(null);
+        return;
+      }
+      if (mealModalAlarm) {
+        ev.preventDefault();
+        setMealModalAlarm(null);
+        return;
+      }
+      if (showProfileModal) {
+        ev.preventDefault();
+        setShowProfileModal(false);
+        return;
+      }
+      if (tab !== 'timeline') {
+        ev.preventDefault();
+        setTab('timeline');
+      }
+    };
+    window.addEventListener('androidBackPress', onBack);
+    return () => window.removeEventListener('androidBackPress', onBack);
+  }, [
+    appDialog,
+    pendingAiProposal,
+    showAgentChat,
+    showAchievementModal,
+    feedbackModalAlarm,
+    showMealBuilder,
+    showAddRecipe,
+    showRingtoneModal,
+    showAddAlarm,
+    showAddTx,
+    editingTx,
+    adjustModalAlarm,
+    wrapUpModalAlarm,
+    groceryModalAlarm,
+    mealModalAlarm,
+    showProfileModal,
+    tab,
+  ]);
+
+  const openNativeConfirm = (opts: {
+    title: string;
+    message?: string;
+    confirmText?: string;
+    cancelText?: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  }) => {
+    setAppDialogInput('');
+    setAppDialog({
+      mode: 'confirm',
+      title: opts.title,
+      message: opts.message,
+      confirmText: opts.confirmText ?? '确定',
+      cancelText: opts.cancelText ?? '取消',
+      danger: opts.danger,
+      onConfirm: () => opts.onConfirm(),
+    });
+  };
+
+  const openNativePrompt = (opts: {
+    title: string;
+    message?: string;
+    placeholder?: string;
+    defaultValue?: string;
+    confirmText?: string;
+    cancelText?: string;
+    inputType?: 'text' | 'number' | 'password';
+    onConfirm: (val: string) => void;
+  }) => {
+    setAppDialogInput(opts.defaultValue ?? '');
+    setAppDialog({
+      mode: 'prompt',
+      title: opts.title,
+      message: opts.message,
+      placeholder: opts.placeholder,
+      defaultValue: opts.defaultValue,
+      confirmText: opts.confirmText ?? '确定',
+      cancelText: opts.cancelText ?? '取消',
+      inputType: opts.inputType ?? 'text',
+      onConfirm: opts.onConfirm,
+    });
+  };
+
   const showToast = (msg: string) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -539,13 +753,11 @@ export default function App() {
     if (slotEnd) setAlarmEndTime(slotEnd);
     const cleanTitle = (subtaskTitle || '').trim();
     setAlarmTitle(cleanTitle);
-    const inferredType: TaskType = /买菜|采购|调料|番茄|牛肉|鸡蛋/.test(cleanTitle)
-      ? 'grocery'
-      : /吃饭|做饭|晚饭|午饭|早饭/.test(cleanTitle)
-        ? 'meal'
-        : /跑单|代销|特产|收款|付|账/.test(cleanTitle)
-          ? 'bill'
-          : parent.task_type;
+    const inferredType: TaskType = cleanTitle
+      ? inferTaskTypeFromText(cleanTitle) !== 'general'
+        ? inferTaskTypeFromText(cleanTitle)
+        : parent.task_type
+      : parent.task_type;
     setAlarmType(inferredType);
     setAlarmPriority(parent.priority || 'medium');
     setAlarmDesc(cleanTitle ? `源自「${parent.title}」的子任务` : `改排自「${parent.title}」`);
@@ -795,6 +1007,7 @@ export default function App() {
     setWrapUpIncome(alarm.tx_type === 'income' && alarm.amount ? String(alarm.amount) : '');
     setWrapUpExpense(alarm.tx_type !== 'income' && alarm.amount ? String(alarm.amount) : '');
     setWrapUpNote('');
+    setWrapUpRating(5);
     setWrapUpModalAlarm(alarm);
   };
 
@@ -803,12 +1016,24 @@ export default function App() {
     const inc = Number(wrapUpIncome) || 0;
     const exp = Number(wrapUpExpense) || 0;
     const note = wrapUpNote.trim() || wrapUpSmartInput.trim() || `${wrapUpModalAlarm.title} 已结算`;
+    const summaryParts: string[] = [];
+    if (inc > 0) summaryParts.push(`收入+¥${inc}`);
+    if (exp > 0) summaryParts.push(`支出-¥${exp}`);
+    if (wrapUpNote.trim()) summaryParts.push(wrapUpNote.trim());
+    const feedback: AlarmFeedback = {
+      rating: wrapUpRating,
+      summary: summaryParts.length > 0 ? summaryParts.join(' · ') : '已按时结项',
+      tags: inc > 0 ? ['有进账'] : ['已完成'],
+      finished_on_time: true,
+      recorded_at: new Date().toISOString(),
+    };
 
     if (inc > 0) {
       await store.completeAlarm(wrapUpModalAlarm.id, {
         amount: inc,
-        category: wrapUpModalAlarm.category || '跑单收入',
+        category: wrapUpModalAlarm.category || (wrapUpModalAlarm.task_type === 'resale' ? '特产代销' : '跑单收入'),
         note,
+        feedback,
       });
       if (exp > 0) {
         await store.createTransaction({
@@ -824,17 +1049,43 @@ export default function App() {
         amount: exp,
         category: wrapUpModalAlarm.category || '日常支出',
         note,
+        feedback,
       });
     } else {
-      await store.completeAlarm(wrapUpModalAlarm.id, { note });
+      await store.completeAlarm(wrapUpModalAlarm.id, { note, feedback });
     }
 
     setWrapUpModalAlarm(null);
     showToast(
       inc > 0 || exp > 0
         ? `已结项并入账：${inc > 0 ? `收入 +¥${inc} ` : ''}${exp > 0 ? `支出 -¥${exp}` : ''}`
-        : '已完成任务总结',
+        : `已记录反馈（${wrapUpRating}星）`,
     );
+    await refreshAll();
+  };
+
+  const openFeedbackModal = (alarm: AlarmItem) => {
+    setFeedbackModalAlarm(alarm);
+    setFeedbackRating(5);
+    setFeedbackTags([]);
+    setFeedbackNote('');
+  };
+
+  const handleConfirmFeedback = async () => {
+    if (!feedbackModalAlarm) return;
+    const summaryText =
+      feedbackNote.trim() ||
+      (feedbackTags.length > 0 ? feedbackTags.join('、') : `已按时完成（${feedbackRating}星）`);
+    const feedback: AlarmFeedback = {
+      rating: feedbackRating,
+      summary: summaryText,
+      tags: feedbackTags,
+      finished_on_time: true,
+      recorded_at: new Date().toISOString(),
+    };
+    await store.completeAlarm(feedbackModalAlarm.id, { note: summaryText, feedback });
+    setFeedbackModalAlarm(null);
+    showToast(`✓ 已完成并记入成就战报（${feedbackRating}星）`);
     await refreshAll();
   };
 
@@ -847,7 +1098,12 @@ export default function App() {
       setGroceryModalAlarm(alarm);
       return;
     }
-    if (alarm.task_type === 'meal') {
+    if (
+      alarm.task_type === 'meal' ||
+      alarm.task_type === 'breakfast' ||
+      alarm.task_type === 'lunch' ||
+      alarm.task_type === 'dinner'
+    ) {
       const firstCookable = nutrition?.recommendations.home_options.find(
         (o) => (o.matched_pantry?.length || 0) > 0,
       );
@@ -860,14 +1116,16 @@ export default function App() {
       setMealModalAlarm(alarm);
       return;
     }
-    if (alarm.task_type === 'bill' || /跑单|代销|收入|账单/.test(alarm.title)) {
+    if (
+      alarm.task_type === 'delivery' ||
+      alarm.task_type === 'resale' ||
+      alarm.task_type === 'bill' ||
+      /跑单|代销|收入|账单/.test(alarm.title)
+    ) {
       openWrapUpModal(alarm);
       return;
     }
-    void store.completeAlarm(alarm.id).then(() => {
-      showToast('已完成该日程');
-      void refreshAll();
-    });
+    openFeedbackModal(alarm);
   };
 
   const handleQuickSubmit = async () => {
@@ -1015,15 +1273,29 @@ export default function App() {
       if (timelineFilter === 'today' && d !== todayStr) return false;
       if (timelineFilter === 'tomorrow' && d !== tomStr) return false;
       if (timelineCategory === 'work') {
-        return a.task_type === 'bill' || /跑单|代销|特产|发货/.test(a.title);
+        return (
+          a.task_type === 'delivery' ||
+          a.task_type === 'resale' ||
+          a.task_type === 'bill' ||
+          /跑单|代销|特产|发货/.test(a.title)
+        );
       }
       if (timelineCategory === 'food') {
-        return a.task_type === 'grocery' || a.task_type === 'meal' || /买菜|吃饭|做饭/.test(a.title);
+        return (
+          a.task_type === 'grocery' ||
+          a.task_type === 'meal' ||
+          a.task_type === 'breakfast' ||
+          a.task_type === 'lunch' ||
+          a.task_type === 'dinner' ||
+          /买菜|吃饭|做饭|早饭|午饭|晚饭/.test(a.title)
+        );
       }
       if (timelineCategory === 'routine') {
         return (
-          a.task_type === 'general' &&
-          !/跑单|代销|特产|发货|买菜|吃饭|做饭/.test(a.title)
+          a.task_type === 'wakeup' ||
+          a.task_type === 'sleep' ||
+          a.task_type === 'chores' ||
+          (a.task_type === 'general' && !/跑单|代销|特产|发货|买菜|吃饭|做饭/.test(a.title))
         );
       }
       return true;
@@ -1587,6 +1859,53 @@ export default function App() {
             ))}
           </div>
 
+          {(() => {
+            const ach = store.getAchievementStats();
+            const unlockedCount = ach.badges.filter((b) => b.unlocked).length;
+            return (
+              <div
+                className="timeline-card"
+                style={{
+                  marginBottom: 12,
+                  padding: '11px 14px',
+                  cursor: 'pointer',
+                  background: 'linear-gradient(135deg, rgba(37,99,235,0.08) 0%, rgba(16,185,129,0.08) 100%)',
+                  borderColor: 'rgba(37,99,235,0.18)',
+                }}
+                onClick={() => setShowAchievementModal(true)}
+              >
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 800 }}>
+                    🏆 今日成就与反馈战报
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 700 }}>
+                    查看殿堂 ({unlockedCount}/{ach.badges.length}) ›
+                  </span>
+                </div>
+                <div style={{ height: 6, borderRadius: 99, background: 'var(--surface-soft)', overflow: 'hidden', marginBottom: 6 }}>
+                  <div
+                    style={{
+                      width: `${ach.todayCompletionPct}%`,
+                      height: '100%',
+                      borderRadius: 99,
+                      background: 'linear-gradient(90deg, #2563eb 0%, #10b981 100%)',
+                      transition: 'width 0.25s ease',
+                    }}
+                  />
+                </div>
+                <div className="row-between" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  <span>
+                    完成 <strong style={{ color: 'var(--text)' }}>{ach.todayDone}/{ach.todayTotal}</strong>（{ach.todayCompletionPct}%）
+                    {ach.todayAvgRating > 0 ? ` · 均分 ${ach.todayAvgRating}★` : ''}
+                  </span>
+                  <span style={{ color: 'var(--green)', fontWeight: 700 }}>
+                    今日进账 +¥{ach.todayIncome.toFixed(0)}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
           {activeAlarms.length > 0 && (() => {
             const nowMs = Date.now();
             const focusAlarm =
@@ -1666,13 +1985,14 @@ export default function App() {
                 const timelineAlarms = activeAlarms;
 
                 const getSceneLabel = (a: AlarmItem, base: { label: string; cls: string }) => {
-                  if (/起床|睡觉|午休|休息/.test(a.title)) return { label: '☀️ 起居作息', cls: 'tag-general' };
-                  if (/打扫|洗衣|整理|卫生/.test(a.title)) return { label: '🧹 家务打理', cls: 'tag-general' };
-                  if (/跑单|代销|特产|发货/.test(a.title)) return { label: '🛵 跑单与副业', cls: 'tag-bill' };
-                  if (a.task_type === 'grocery') return { label: '🥬 买菜采购', cls: base.cls };
-                  if (a.task_type === 'meal') return { label: '🍽️ 膳食安排', cls: base.cls };
-                  if (a.task_type === 'bill') return { label: '💰 收支账单', cls: base.cls };
-                  return { label: '📌 日常事项', cls: base.cls };
+                  if (a.task_type && a.task_type !== 'general' && SCENE_META[a.task_type]) {
+                    return SCENE_META[a.task_type];
+                  }
+                  const inferred = inferTaskTypeFromText(a.title);
+                  if (inferred !== 'general' && SCENE_META[inferred]) {
+                    return SCENE_META[inferred];
+                  }
+                  return base;
                 };
 
                 return timelineAlarms.map((alarm, idx) => {
@@ -1809,9 +2129,12 @@ export default function App() {
                           <div className="btn-row" style={{ marginTop: 10, gap: 6 }}>
                             <button
                               className={`btn ${
-                                alarm.task_type === 'meal'
+                                alarm.task_type === 'meal' ||
+                                alarm.task_type === 'breakfast' ||
+                                alarm.task_type === 'lunch' ||
+                                alarm.task_type === 'dinner'
                                   ? 'btn-orange'
-                                  : alarm.task_type === 'grocery'
+                                  : alarm.task_type === 'grocery' || alarm.task_type === 'delivery'
                                     ? 'btn-green'
                                     : 'btn-primary'
                               }`}
@@ -1821,9 +2144,16 @@ export default function App() {
                               <CheckCircle2 size={14} />
                               {alarm.task_type === 'grocery'
                                 ? '去买菜核对'
-                                : alarm.task_type === 'meal'
+                                : alarm.task_type === 'meal' ||
+                                    alarm.task_type === 'breakfast' ||
+                                    alarm.task_type === 'lunch' ||
+                                    alarm.task_type === 'dinner'
                                   ? '选菜看做法'
-                                  : '完成'}
+                                  : alarm.task_type === 'delivery' ||
+                                      alarm.task_type === 'resale' ||
+                                      alarm.task_type === 'bill'
+                                    ? '结算收益'
+                                    : '完成反馈'}
                             </button>
                             <button
                               className="btn btn-soft"
@@ -1836,12 +2166,18 @@ export default function App() {
                               className="btn btn-danger-soft"
                               style={{ padding: '7px 10px', fontSize: 12, borderRadius: 12 }}
                               onClick={() => {
-                                if (window.confirm(`确定删除日程「${alarm.title}」吗？`)) {
-                                  void store.deleteAlarm(alarm.id).then(() => {
-                                    showToast('已删除该日程');
-                                    void refreshAll();
-                                  });
-                                }
+                                openNativeConfirm({
+                                  title: '删除日程',
+                                  message: `确定删除日程「${alarm.title}」吗？相关系统闹铃会同步取消。`,
+                                  confirmText: '确认删除',
+                                  danger: true,
+                                  onConfirm: () => {
+                                    void store.deleteAlarm(alarm.id).then(() => {
+                                      showToast('已删除该日程');
+                                      void refreshAll();
+                                    });
+                                  },
+                                });
                               }}
                             >
                               <Trash2 size={13} /> 删除
@@ -1880,7 +2216,13 @@ export default function App() {
                             <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
                               {alarm.remind_at.replace('T', ' ').slice(5, 16)} ·{' '}
                               {alarm.status === 'done' ? '已完成' : '已不接受'}
+                              {alarm.feedback?.rating ? ` · ${'★'.repeat(alarm.feedback.rating)}` : ''}
                             </div>
+                            {alarm.feedback?.summary ? (
+                              <div style={{ fontSize: 11.5, color: 'var(--primary)', marginTop: 3 }}>
+                                反馈：{alarm.feedback.summary}
+                              </div>
+                            ) : null}
                           </div>
                           <button
                             className="btn btn-danger-soft"
@@ -2083,17 +2425,24 @@ export default function App() {
                     className="btn btn-soft"
                     style={{ padding: '6px 10px', fontSize: 12 }}
                     onClick={() => {
-                      const raw = window.prompt('输入今日体重 (kg)：', String(curW));
-                      if (!raw) return;
-                      const num = Number(raw);
-                      if (Number.isNaN(num) || num < 20 || num > 300) {
-                        showToast('请输入有效体重数字');
-                        return;
-                      }
-                      store.logWeight(num);
-                      setWeightLogs(store.listWeightLogs());
-                      showToast(`已记录今日体重 ${num.toFixed(1)}kg`);
-                      void refreshAll();
+                      openNativePrompt({
+                        title: '记录今日体重',
+                        message: '请输入当前体重（单位：kg）',
+                        defaultValue: String(curW),
+                        inputType: 'number',
+                        confirmText: '保存',
+                        onConfirm: (raw) => {
+                          const num = Number(raw);
+                          if (!raw || Number.isNaN(num) || num < 20 || num > 300) {
+                            showToast('请输入有效体重数字');
+                            return;
+                          }
+                          store.logWeight(num);
+                          setWeightLogs(store.listWeightLogs());
+                          showToast(`已记录今日体重 ${num.toFixed(1)}kg`);
+                          void refreshAll();
+                        },
+                      });
                     }}
                   >
                     记体重
@@ -2574,10 +2923,18 @@ export default function App() {
                 className="btn"
                 style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '5px 10px', fontSize: 12 }}
                 onClick={() => {
-                  const raw = window.prompt('设置本月支出预算（元）：', String(summary?.budget_limit ?? 3000));
-                  if (raw && !Number.isNaN(Number(raw))) {
-                    void store.setBudget(Number(raw), currentMonth).then(refreshAll);
-                  }
+                  openNativePrompt({
+                    title: '设置本月支出预算',
+                    message: '输入金额（元），超过时会自动提醒',
+                    defaultValue: String(summary?.budget_limit ?? 3000),
+                    inputType: 'number',
+                    confirmText: '保存预算',
+                    onConfirm: (raw) => {
+                      if (raw && !Number.isNaN(Number(raw))) {
+                        void store.setBudget(Number(raw), currentMonth).then(refreshAll);
+                      }
+                    },
+                  });
                 }}
               >
                 {summary?.budget_limit ? `预算 ¥${summary.budget_limit}` : '设置预算'}
@@ -3091,12 +3448,18 @@ export default function App() {
                                     className="btn btn-soft"
                                     style={{ padding: 6 }}
                                     onClick={() => {
-                                      if (window.confirm(`确定删除这笔「${tx.category} ¥${tx.amount}」吗？`)) {
-                                        void store.deleteTransaction(tx.id).then(() => {
-                                          showToast('已删除账单');
-                                          void refreshAll();
-                                        });
-                                      }
+                                      openNativeConfirm({
+                                        title: '删除账单',
+                                        message: `确定删除这笔「${tx.category} ¥${tx.amount}」吗？`,
+                                        confirmText: '删除',
+                                        danger: true,
+                                        onConfirm: () => {
+                                          void store.deleteTransaction(tx.id).then(() => {
+                                            showToast('已删除账单');
+                                            void refreshAll();
+                                          });
+                                        },
+                                      });
                                     }}
                                   >
                                     <Trash2 size={13} />
@@ -3262,14 +3625,67 @@ export default function App() {
                   style={{ padding: '6px 12px', fontSize: 12 }}
                   onClick={() =>
                     void listAvailableRingtones().then(({ items, hasNativeList }) => {
+                      setRingtoneTargetType('');
                       setRingtoneList(items);
                       setRingtoneHasNative(hasNativeList);
                       setShowRingtoneModal(true);
                     })
                   }
                 >
-                  更换铃声
+                  更换默认
                 </button>
+              </div>
+              <div style={{ marginBottom: 8 }}>
+                <button
+                  className="btn btn-soft"
+                  style={{ width: '100%', justifyContent: 'space-between', padding: '7px 11px', fontSize: 12 }}
+                  onClick={() => setShowCatRingtoneList((s) => !s)}
+                >
+                  <span>🎵 分任务类型专属铃声（起床/睡觉/三餐/跑单等）</span>
+                  <span style={{ color: 'var(--primary)' }}>{showCatRingtoneList ? '收起' : `展开 (${Object.keys(catRingtones).length})`}</span>
+                </button>
+                {showCatRingtoneList && (
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {FINE_TASK_TYPES.map(([tKey, tLabel, tIcon]) => {
+                      const custom = catRingtones[tKey];
+                      return (
+                        <div
+                          key={tKey}
+                          className="row-between"
+                          style={{
+                            background: 'var(--surface-soft)',
+                            borderRadius: 10,
+                            padding: '6px 10px',
+                            fontSize: 12,
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 600 }}>
+                              {tIcon} {tLabel}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                              {custom ? custom.name : `跟随默认（${ringtoneName}）`}
+                            </div>
+                          </div>
+                          <button
+                            className="btn btn-soft"
+                            style={{ padding: '4px 9px', fontSize: 11 }}
+                            onClick={() =>
+                              void listAvailableRingtones().then(({ items, hasNativeList }) => {
+                                setRingtoneTargetType(tKey);
+                                setRingtoneList(items);
+                                setRingtoneHasNative(hasNativeList);
+                                setShowRingtoneModal(true);
+                              })
+                            }
+                          >
+                            {custom ? '更换' : '选铃声'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
               <div className="row-between" style={{ paddingBottom: 4 }}>
                 <div>
@@ -3334,13 +3750,21 @@ export default function App() {
                 className="btn btn-soft"
                 style={{ padding: '6px 12px', fontSize: 12 }}
                 onClick={() => {
-                  const raw = window.prompt('设置本月支出预算（元）：', String(summary?.budget_limit ?? 3000));
-                  if (raw && !Number.isNaN(Number(raw))) {
-                    void store.setBudget(Number(raw), currentMonth).then(() => {
-                      showToast('预算已更新');
-                      void refreshAll();
-                    });
-                  }
+                  openNativePrompt({
+                    title: '设置本月支出预算',
+                    message: '输入金额（元）',
+                    defaultValue: String(summary?.budget_limit ?? 3000),
+                    inputType: 'number',
+                    confirmText: '保存',
+                    onConfirm: (raw) => {
+                      if (raw && !Number.isNaN(Number(raw))) {
+                        void store.setBudget(Number(raw), currentMonth).then(() => {
+                          showToast('预算已更新');
+                          void refreshAll();
+                        });
+                      }
+                    },
+                  });
                 }}
               >
                 设置
@@ -3761,11 +4185,18 @@ export default function App() {
               className="btn btn-soft"
               style={{ width: '100%', marginTop: 8, fontSize: 12 }}
               onClick={() => {
-                const raw = window.prompt('请粘贴之前导出的 JSON 备份内容：');
-                if (!raw) return;
-                const res = importLocalBackup(raw);
-                showToast(res.message);
-                if (res.ok) void refreshAll();
+                openNativePrompt({
+                  title: '粘贴备份文本恢复',
+                  message: '请粘贴之前导出的 JSON 备份内容',
+                  placeholder: '{"version": ...}',
+                  confirmText: '立即恢复',
+                  onConfirm: (raw) => {
+                    if (!raw.trim()) return;
+                    const res = importLocalBackup(raw);
+                    showToast(res.message);
+                    if (res.ok) void refreshAll();
+                  },
+                });
               }}
             >
               粘贴备份文本恢复
@@ -3790,15 +4221,23 @@ export default function App() {
                     syncSettingsSnapshot();
                     showToast('已关闭应用隐私锁');
                   } else {
-                    const p = window.prompt('请设置 4 位数字隐私密码：');
-                    if (p && /^\d{4}$/.test(p)) {
-                      localStorage.setItem('lifeledger_pin_code', p);
-                      setPinCode(p);
-                      syncSettingsSnapshot();
-                      showToast('已开启 4 位隐私锁，下次打开需验证密码');
-                    } else if (p !== null) {
-                      showToast('请输入 4 位纯数字密码');
-                    }
+                    openNativePrompt({
+                      title: '设置 4 位隐私锁',
+                      message: '输入 4 位纯数字密码，下次打开应用需验证',
+                      placeholder: '如：1234',
+                      inputType: 'password',
+                      confirmText: '开启隐私锁',
+                      onConfirm: (p) => {
+                        if (p && /^\d{4}$/.test(p)) {
+                          localStorage.setItem('lifeledger_pin_code', p);
+                          setPinCode(p);
+                          syncSettingsSnapshot();
+                          showToast('已开启 4 位隐私锁，下次打开需验证密码');
+                        } else {
+                          showToast('请输入 4 位纯数字密码');
+                        }
+                      },
+                    });
                   }
                 }}
               >
@@ -3859,19 +4298,50 @@ export default function App() {
                     className="btn btn-soft"
                     style={{ padding: '4px 9px', fontSize: 11 }}
                     onClick={() => {
-                      const kw = window.prompt('输入常出现的关键词（如：换电 / 羊腿肉 / 张三）：')?.trim();
-                      if (!kw) return;
-                      const cat = window.prompt(`关键词「${kw}」默认归入哪个分类？`, '跑单成本')?.trim() || '其他';
-                      const cp = window.prompt(`关联往来对象（可留空，如：跑单平台 / 特产客户）：`, '')?.trim() || '';
-                      const isInc = window.confirm('这是「收入」规则吗？（取消则按「支出」规则保存）');
-                      store.addLearnedRule({
-                        keyword: kw,
-                        tx_type: isInc ? 'income' : 'expense',
-                        category: cat,
-                        counterparty: cp || undefined,
+                      openNativePrompt({
+                        title: '教助手一条习惯（1/3）',
+                        message: '输入常出现的关键词（如：换电 / 羊腿肉 / 张三）',
+                        placeholder: '关键词',
+                        confirmText: '下一步',
+                        onConfirm: (kwRaw) => {
+                          const kw = kwRaw.trim();
+                          if (!kw) return;
+                          openNativePrompt({
+                            title: '教助手一条习惯（2/3）',
+                            message: `关键词「${kw}」默认归入哪个分类？`,
+                            defaultValue: '跑单成本',
+                            confirmText: '下一步',
+                            onConfirm: (catRaw) => {
+                              const cat = catRaw.trim() || '其他';
+                              openNativePrompt({
+                                title: '教助手一条习惯（3/3）',
+                                message: '关联往来对象（可留空，如：跑单平台 / 特产客户）',
+                                placeholder: '可留空',
+                                confirmText: '下一步',
+                                onConfirm: (cpRaw) => {
+                                  const cp = cpRaw.trim();
+                                  openNativeConfirm({
+                                    title: '选择收支方向',
+                                    message: `「${kw} → ${cat}」是收入规则吗？`,
+                                    confirmText: '按收入保存',
+                                    cancelText: '按支出保存',
+                                    onConfirm: () => {
+                                      store.addLearnedRule({
+                                        keyword: kw,
+                                        tx_type: 'income',
+                                        category: cat,
+                                        counterparty: cp || undefined,
+                                      });
+                                      showToast(`已添加本地习惯「${kw} → ${cat}」`);
+                                      void refreshAll();
+                                    },
+                                  });
+                                },
+                              });
+                            },
+                          });
+                        },
                       });
-                      showToast(`已添加本地习惯「${kw} → ${cat}」`);
-                      void refreshAll();
                     }}
                   >
                     + 教一条
@@ -3931,7 +4401,7 @@ export default function App() {
             {(showAdvancedConn || runMode === 'pc_local') && (
               <div style={{ marginTop: 10 }}>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 8 }}>
-                  在电脑双击仓库根目录 <code>start_pc_local.bat</code> 即可启动电脑版（浏览器访问 <code>http://127.0.0.1:8000</code>）。手机 USB 连接执行 <code>adb reverse tcp:8000 tcp:8000</code> 后填下方地址即可零暴露极速互传。
+                  在电脑双击项目根目录的「start_pc_local.bat」即可启动电脑版（地址：127.0.0.1:8000）。手机 USB 连接并执行端口转发后填入下方地址即可零暴露极速互传。
                 </div>
                 <input
                   className="input"
@@ -4112,7 +4582,13 @@ export default function App() {
                     showToast('已确认起床，今日日程已就绪');
                     void refreshAll();
                   });
-                } else if (ringingAlarm.task_type === 'grocery' || ringingAlarm.task_type === 'meal') {
+                } else if (
+                  ringingAlarm.task_type === 'grocery' ||
+                  ringingAlarm.task_type === 'meal' ||
+                  ringingAlarm.task_type === 'breakfast' ||
+                  ringingAlarm.task_type === 'lunch' ||
+                  ringingAlarm.task_type === 'dinner'
+                ) {
                   dismissRingingOptimistic(ringingAlarm.id);
                   openSmartComplete(ringingAlarm);
                 } else {
@@ -4153,11 +4629,19 @@ export default function App() {
                 className="chip"
                 style={{ fontSize: 12, padding: '5px 10px' }}
                 onClick={() => {
-                  const raw = window.prompt('输入要延迟的分钟数（例如 45 或 90）：', '45');
-                  const num = Number(raw);
-                  if (raw && !Number.isNaN(num) && num > 0) {
-                    handleSnoozeChoice(Math.round(num));
-                  }
+                  openNativePrompt({
+                    title: '自定义延迟时间',
+                    message: '输入要延迟的分钟数（例如 45 或 90）',
+                    defaultValue: '45',
+                    inputType: 'number',
+                    confirmText: '延迟提醒',
+                    onConfirm: (raw) => {
+                      const num = Number(raw);
+                      if (raw && !Number.isNaN(num) && num > 0) {
+                        handleSnoozeChoice(Math.round(num));
+                      }
+                    },
+                  });
                 }}
               >
                 自定义
@@ -4282,6 +4766,23 @@ export default function App() {
               onChange={(e) => setWrapUpNote(e.target.value)}
             />
 
+            <div className="row-between" style={{ marginTop: 10 }}>
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>本次完成评分：</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    className={`chip ${wrapUpRating >= star ? 'selected' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 13 }}
+                    onClick={() => setWrapUpRating(star)}
+                  >
+                    {wrapUpRating >= star ? '★' : '☆'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="btn-row">
               <button className="btn btn-green" style={{ flex: 1 }} onClick={() => void handleConfirmWrapUp()}>
                 确认并入账
@@ -4292,21 +4793,47 @@ export default function App() {
         </div>
       )}
 
-      {/* 闹铃铃声选择抽屉（支持系统全部铃声枚举 + 即时试听） */}
+      {/* 闹铃铃声选择抽屉（支持全局默认 + 分任务类型专属铃声 + 即时试听） */}
       {showRingtoneModal && (
         <div
           className="modal-backdrop"
           onClick={() => {
             void stopPreviewRingtone();
             setShowRingtoneModal(false);
+            setRingtoneTargetType('');
           }}
         >
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
             <div className="row-between" style={{ marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>选择闹铃铃声</h3>
+              <h3 style={{ margin: 0 }}>
+                {ringtoneTargetType
+                  ? `专属铃声 · ${SCENE_META[ringtoneTargetType as TaskType]?.label || ringtoneTargetType}`
+                  : '选择默认闹铃铃声'}
+              </h3>
               <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>点击即可试听</span>
             </div>
+            {ringtoneTargetType && catRingtones[ringtoneTargetType] && (
+              <button
+                className="btn btn-soft"
+                style={{ width: '100%', marginBottom: 8, fontSize: 12 }}
+                onClick={() => {
+                  void stopPreviewRingtone();
+                  void setCategoryRingtone(ringtoneTargetType, '', '').then(() => {
+                    setCatRingtones((prev) => {
+                      const next = { ...prev };
+                      delete next[ringtoneTargetType];
+                      return next;
+                    });
+                    setShowRingtoneModal(false);
+                    setRingtoneTargetType('');
+                    showToast('已恢复跟随全局默认铃声');
+                  });
+                }}
+              >
+                恢复跟随默认铃声（{ringtoneName}）
+              </button>
+            )}
             {!ringtoneHasNative && (
               <div
                 style={{
@@ -4318,12 +4845,15 @@ export default function App() {
                   marginBottom: 8,
                 }}
               >
-                提示：安装最新 1.9.4 安卓安装包后，此处会自动读取手机全部系统闹铃声。
+                提示：安装最新安卓安装包后，此处会自动读取手机全部系统闹铃声。
               </div>
             )}
             <div style={{ maxHeight: '44vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {ringtoneList.map((item) => {
-                const active = item.name === ringtoneName && item.uri === ringtoneUri;
+                const currentTarget = ringtoneTargetType ? catRingtones[ringtoneTargetType] : null;
+                const active = ringtoneTargetType
+                  ? currentTarget?.uri === item.uri && currentTarget?.name === item.name
+                  : item.name === ringtoneName && item.uri === ringtoneUri;
                 return (
                   <button
                     key={`${item.name}-${item.uri}`}
@@ -4334,11 +4864,21 @@ export default function App() {
                       fontSize: 13.5,
                     }}
                     onClick={() => {
-                      setRingtoneUri(item.uri);
-                      setRingtoneName(item.name);
                       void previewRingtoneItem(item.uri);
-                      void saveSelectedRingtone(item.uri, item.name);
-                      showToast(`正在试听并已选中：${item.name}`);
+                      if (ringtoneTargetType) {
+                        void setCategoryRingtone(ringtoneTargetType, item.uri, item.name).then(() => {
+                          setCatRingtones((prev) => ({
+                            ...prev,
+                            [ringtoneTargetType]: { uri: item.uri, name: item.name },
+                          }));
+                          showToast(`正在试听并已设专属铃声：${item.name}`);
+                        });
+                      } else {
+                        setRingtoneUri(item.uri);
+                        setRingtoneName(item.name);
+                        void saveSelectedRingtone(item.uri, item.name);
+                        showToast(`正在试听并已选中：${item.name}`);
+                      }
                     }}
                   >
                     <span>🔔 {item.name}</span>
@@ -4352,14 +4892,26 @@ export default function App() {
                 className="btn btn-soft"
                 onClick={() => {
                   void stopPreviewRingtone();
+                  const targetKey = ringtoneTargetType;
                   setShowRingtoneModal(false);
+                  setRingtoneTargetType('');
                   void pickAlarmRingtone().then((res) => {
                     if (res) {
-                      setRingtoneName(res.name || '自定义音频');
-                      setRingtoneUri(res.uri || '');
-                      showToast(`已设为本地音乐：${res.name}`);
+                      if (targetKey) {
+                        void setCategoryRingtone(targetKey, res.uri || '', res.name || '自定义音频').then(() => {
+                          setCatRingtones((prev) => ({
+                            ...prev,
+                            [targetKey]: { uri: res.uri || '', name: res.name || '自定义音频' },
+                          }));
+                          showToast(`已设专属本地音乐：${res.name}`);
+                        });
+                      } else {
+                        setRingtoneName(res.name || '自定义音频');
+                        setRingtoneUri(res.uri || '');
+                        showToast(`已设为本地音乐：${res.name}`);
+                      }
                     } else {
-                      showToast('未选择本地音乐（如需使用本地 MP3 请安装 1.9.4 安装包）');
+                      showToast('未选择本地音乐');
                     }
                   });
                 }}
@@ -4372,7 +4924,8 @@ export default function App() {
                 onClick={() => {
                   void stopPreviewRingtone();
                   setShowRingtoneModal(false);
-                  showToast(`闹铃铃声已保存：${ringtoneName}`);
+                  setRingtoneTargetType('');
+                  showToast(ringtoneTargetType ? '专属铃声已保存' : `闹铃铃声已保存：${ringtoneName}`);
                 }}
               >
                 完成
@@ -5086,20 +5639,13 @@ export default function App() {
             <div className="sheet-handle" />
             <h3 style={{ marginTop: 0 }}>新建日程</h3>
             <div className="chip-group">
-              {(
-                [
-                  ['grocery', '去买菜'],
-                  ['meal', '提醒吃饭'],
-                  ['bill', '跑单/代销记账'],
-                  ['general', '日常事项'],
-                ] as Array<[TaskType, string]>
-              ).map(([k, label]) => (
+              {FINE_TASK_TYPES.map(([k, label, icon]) => (
                 <button
                   key={k}
                   className={`chip ${alarmType === k ? 'selected' : ''}`}
                   onClick={() => setAlarmType(k)}
                 >
-                  {label}
+                  {icon} {label}
                 </button>
               ))}
             </div>
@@ -5400,20 +5946,27 @@ export default function App() {
                 className="chip"
                 style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
                 onClick={() => {
-                  const name = window.prompt(`新增${txType === 'expense' ? '支出' : '收入'}分类名称：`)?.trim();
-                  if (!name) return;
-                  if (txType === 'expense') {
-                    const next = Array.from(new Set([...customExpenseCats, name]));
-                    setCustomExpenseCats(next);
-                    localStorage.setItem('lifeledger_custom_expense_cats', JSON.stringify(next));
-                  } else {
-                    const next = Array.from(new Set([...customIncomeCats, name]));
-                    setCustomIncomeCats(next);
-                    localStorage.setItem('lifeledger_custom_income_cats', JSON.stringify(next));
-                  }
-                  setTxCategory(name);
-                  syncSettingsSnapshot();
-                  showToast(`已新增分类「${name}」`);
+                  openNativePrompt({
+                    title: `新增${txType === 'expense' ? '支出' : '收入'}分类`,
+                    placeholder: '输入分类名称',
+                    confirmText: '添加',
+                    onConfirm: (raw) => {
+                      const name = raw.trim();
+                      if (!name) return;
+                      if (txType === 'expense') {
+                        const next = Array.from(new Set([...customExpenseCats, name]));
+                        setCustomExpenseCats(next);
+                        localStorage.setItem('lifeledger_custom_expense_cats', JSON.stringify(next));
+                      } else {
+                        const next = Array.from(new Set([...customIncomeCats, name]));
+                        setCustomIncomeCats(next);
+                        localStorage.setItem('lifeledger_custom_income_cats', JSON.stringify(next));
+                      }
+                      setTxCategory(name);
+                      syncSettingsSnapshot();
+                      showToast(`已新增分类「${name}」`);
+                    },
+                  });
                 }}
               >
                 + 新增分类
@@ -5430,14 +5983,21 @@ export default function App() {
                 className="chip"
                 style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
                 onClick={() => {
-                  const acc = window.prompt('新增账户名称（例如：现金 / 招商银行）：')?.trim();
-                  if (!acc) return;
-                  const next = Array.from(new Set([...customAccounts, acc]));
-                  setCustomAccounts(next);
-                  localStorage.setItem('lifeledger_custom_accounts', JSON.stringify(next));
-                  setTxAccount(acc);
-                  syncSettingsSnapshot();
-                  showToast(`已新增账户「${acc}」`);
+                  openNativePrompt({
+                    title: '新增资金账户',
+                    placeholder: '例如：现金 / 招商银行',
+                    confirmText: '添加',
+                    onConfirm: (raw) => {
+                      const acc = raw.trim();
+                      if (!acc) return;
+                      const next = Array.from(new Set([...customAccounts, acc]));
+                      setCustomAccounts(next);
+                      localStorage.setItem('lifeledger_custom_accounts', JSON.stringify(next));
+                      setTxAccount(acc);
+                      syncSettingsSnapshot();
+                      showToast(`已新增账户「${acc}」`);
+                    },
+                  });
                 }}
               >
                 + 新增账户
@@ -5464,14 +6024,21 @@ export default function App() {
                 className="chip"
                 style={{ borderStyle: 'dashed', color: 'var(--primary)' }}
                 onClick={() => {
-                  const cp = window.prompt('新增往来对象名称（例如：王老板 / 牧场厂家）：')?.trim();
-                  if (!cp) return;
-                  const next = Array.from(new Set([...customCounterparties, cp]));
-                  setCustomCounterparties(next);
-                  localStorage.setItem('lifeledger_custom_counterparties', JSON.stringify(next));
-                  setTxCounterparty(cp);
-                  syncSettingsSnapshot();
-                  showToast(`已新增往来对象「${cp}」`);
+                  openNativePrompt({
+                    title: '新增往来对象',
+                    placeholder: '例如：王老板 / 牧场厂家',
+                    confirmText: '添加',
+                    onConfirm: (raw) => {
+                      const cp = raw.trim();
+                      if (!cp) return;
+                      const next = Array.from(new Set([...customCounterparties, cp]));
+                      setCustomCounterparties(next);
+                      localStorage.setItem('lifeledger_custom_counterparties', JSON.stringify(next));
+                      setTxCounterparty(cp);
+                      syncSettingsSnapshot();
+                      showToast(`已新增往来对象「${cp}」`);
+                    },
+                  });
                 }}
               >
                 + 新增对象
@@ -6284,7 +6851,7 @@ export default function App() {
                 onChange={(e) => setNewRecipeName(e.target.value)}
               />
               <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 8, marginBottom: 4 }}>
-                食材与克数（每行一个，如 <code>羊腿肉 150</code>），预估：<strong>{est.calories} kcal</strong> · 蛋白 {est.protein_g}g · 蔬菜 {est.veggies_g}g
+                食材与克数（每行一个，如：羊腿肉 150），预估：<strong>{est.calories} kcal</strong> · 蛋白 {est.protein_g}g · 蔬菜 {est.veggies_g}g
               </div>
               <textarea
                 className="input"
@@ -6357,6 +6924,241 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* 通用任务完成结果与评分反馈抽屉（起床/睡觉/家务/通用） */}
+      {feedbackModalAlarm && (() => {
+        const tagOptions = FEEDBACK_TAGS_BY_TYPE[feedbackModalAlarm.task_type] || FEEDBACK_TAGS_BY_TYPE.general;
+        const meta = SCENE_META[feedbackModalAlarm.task_type] || SCENE_META.general;
+        return (
+          <div className="modal-backdrop" onClick={() => setFeedbackModalAlarm(null)}>
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <h3 style={{ margin: 0 }}>任务完成反馈</h3>
+                <span className={`scene-tag ${meta.cls}`}>{meta.label}</span>
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--primary)', marginBottom: 10 }}>
+                {feedbackModalAlarm.title}
+              </div>
+
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>快捷状态标签（可多选）</div>
+              <div className="chip-group" style={{ marginTop: 6 }}>
+                {tagOptions.map((tg) => {
+                  const active = feedbackTags.includes(tg);
+                  return (
+                    <button
+                      key={tg}
+                      className={`chip ${active ? 'selected' : ''}`}
+                      onClick={() =>
+                        setFeedbackTags((prev) =>
+                          prev.includes(tg) ? prev.filter((x) => x !== tg) : [...prev, tg],
+                        )
+                      }
+                    >
+                      {tg}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="row-between" style={{ marginTop: 12 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>本次执行满意度：</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      className={`chip ${feedbackRating >= star ? 'selected' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 14 }}
+                      onClick={() => setFeedbackRating(star)}
+                    >
+                      {feedbackRating >= star ? '★' : '☆'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                className="input"
+                placeholder="一句话记录结果或感受（可选，自动记入今日战报）"
+                value={feedbackNote}
+                onChange={(e) => setFeedbackNote(e.target.value)}
+              />
+
+              <div className="btn-row">
+                <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => void handleConfirmFeedback()}>
+                  确认完成并记入成就
+                </button>
+                <button className="btn btn-soft" onClick={() => setFeedbackModalAlarm(null)}>
+                  取消
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 成就殿堂与今日复盘抽屉 */}
+      {showAchievementModal && (() => {
+        const ach: AchievementStats = store.getAchievementStats();
+        return (
+          <div className="modal-backdrop" onClick={() => setShowAchievementModal(false)}>
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="row-between" style={{ marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>🏆 成就殿堂与今日复盘</h3>
+                <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 700 }}>
+                  累计完成 {ach.totalDoneCount} 项
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 8,
+                  textAlign: 'center',
+                  background: 'var(--surface-soft)',
+                  borderRadius: 14,
+                  padding: '10px 8px',
+                  marginBottom: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>今日完成率</div>
+                  <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--primary)' }}>{ach.todayCompletionPct}%</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>今日均分</div>
+                  <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--orange)' }}>
+                    {ach.todayAvgRating > 0 ? `${ach.todayAvgRating}★` : '--'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>今日进账</div>
+                  <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--green)' }}>¥{ach.todayIncome.toFixed(0)}</div>
+                </div>
+              </div>
+
+              <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>成就勋章墙</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 14 }}>
+                {ach.badges.map((b) => (
+                  <div
+                    key={b.id}
+                    style={{
+                      padding: '10px 10px',
+                      borderRadius: 14,
+                      border: `1px solid ${b.unlocked ? 'rgba(16,185,129,0.35)' : 'var(--border)'}`,
+                      background: b.unlocked ? 'rgba(16,185,129,0.08)' : 'var(--surface-soft)',
+                      opacity: b.unlocked ? 1 : 0.72,
+                    }}
+                  >
+                    <div className="row-between" style={{ marginBottom: 3 }}>
+                      <span style={{ fontSize: 15 }}>
+                        {b.icon} <strong style={{ fontSize: 12.5 }}>{b.title}</strong>
+                      </span>
+                      <span style={{ fontSize: 10, color: b.unlocked ? 'var(--green)' : 'var(--muted)', fontWeight: 700 }}>
+                        {b.unlocked ? '已解锁' : b.progressText}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.35 }}>{b.desc}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
+                今日已完成反馈记录 ({ach.todayFeedbackList.length})
+              </div>
+              {ach.todayFeedbackList.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>
+                  今天还没有完成反馈，去时间轴点“完成”记录你的第一项成果吧！
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: '26vh', overflowY: 'auto' }}>
+                  {ach.todayFeedbackList.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 11,
+                        background: 'var(--surface-soft)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div className="row-between">
+                        <strong>{item.title}</strong>
+                        <span style={{ color: 'var(--orange)' }}>
+                          {item.feedback?.rating ? '★'.repeat(item.feedback.rating) : '已完成'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                        {item.feedback?.summary || '按时完成'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', marginTop: 12 }}
+                onClick={() => setShowAchievementModal(false)}
+              >
+                收起
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 原生风格确认 / 输入弹窗（替代浏览器 confirm/prompt） */}
+      {appDialog && (
+        <div className="native-dialog-backdrop" onClick={() => setAppDialog(null)}>
+          <div className="native-dialog-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 6 }}>{appDialog.title}</div>
+            {appDialog.message && (
+              <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 10 }}>
+                {appDialog.message}
+              </div>
+            )}
+            {appDialog.mode === 'prompt' && (
+              <input
+                autoFocus
+                className="input"
+                type={appDialog.inputType || 'text'}
+                placeholder={appDialog.placeholder || ''}
+                value={appDialogInput}
+                onChange={(e) => setAppDialogInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const cb = appDialog.onConfirm;
+                    const val = appDialogInput;
+                    setAppDialog(null);
+                    cb(val);
+                  }
+                }}
+              />
+            )}
+            <div className="btn-row" style={{ marginTop: 14 }}>
+              <button className="btn btn-soft" style={{ flex: 1 }} onClick={() => setAppDialog(null)}>
+                {appDialog.cancelText || '取消'}
+              </button>
+              <button
+                className={`btn ${appDialog.danger ? 'btn-red' : 'btn-primary'}`}
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const cb = appDialog.onConfirm;
+                  const val = appDialogInput;
+                  setAppDialog(null);
+                  cb(val);
+                }}
+              >
+                {appDialog.confirmText || '确定'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
         </>
       )}
     </div>

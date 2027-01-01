@@ -51,9 +51,11 @@ export type WebDavSyncResult = {
 };
 
 interface NativeAlarmPluginInterface {
-  scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
+  scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number; taskType?: string }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
   pruneNativeAlarms?(opts: { keepIds: number[] }): Promise<{ removed?: number }>;
+  getCategoryRingtones?(): Promise<{ items: Record<string, { uri: string; name: string }> }>;
+  setCategoryRingtone?(opts: { taskType: string; uri: string; name: string }): Promise<{ ok: boolean }>;
   getPermissionStatus?(): Promise<AlarmPermissionStatus>;
   openPermissionSettings?(opts: { type: AlarmPermissionKey }): Promise<void>;
   getRingtoneSettings?(): Promise<RingtoneSettings>;
@@ -707,12 +709,13 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
     const prepId = safeId * 2 + 1;
 
     try {
-      // 1. 准点正式开始闹钟
+      // 1. 准点正式开始闹钟（透传任务类型，按场景播放专属铃声）
       if (isActive && startMs > now) {
         await NativeAlarm.scheduleNativeAlarm({
           id: mainId,
           title: a.title,
           triggerAtMs: startMs,
+          taskType: a.task_type || 'general',
         });
       } else {
         await NativeAlarm.cancelNativeAlarm({ id: mainId });
@@ -724,6 +727,7 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
           id: prepId,
           title: `还有 ${leadMin} 分钟开始 · 请准备：${a.title}`,
           triggerAtMs: prepMs,
+          taskType: a.task_type || 'general',
         });
       } else {
         await NativeAlarm.cancelNativeAlarm({ id: prepId });
@@ -777,6 +781,42 @@ export async function scheduleTestAlarm5Sec(): Promise<boolean> {
     }
   }, 5000);
   return true;
+}
+
+export async function getCategoryRingtones(): Promise<Record<string, { uri: string; name: string }>> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.getCategoryRingtones) {
+    try {
+      const res = await NativeAlarm.getCategoryRingtones();
+      return res?.items || {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = localStorage.getItem('lifeledger_cat_ringtones');
+    return raw ? (JSON.parse(raw) as Record<string, { uri: string; name: string }>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setCategoryRingtone(taskType: string, uri: string, name: string): Promise<void> {
+  if (Capacitor.isNativePlatform() && NativeAlarm.setCategoryRingtone) {
+    try {
+      await NativeAlarm.setCategoryRingtone({ taskType, uri, name });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  try {
+    const cur = await getCategoryRingtones();
+    if (!uri) delete cur[taskType];
+    else cur[taskType] = { uri, name };
+    localStorage.setItem('lifeledger_cat_ringtones', JSON.stringify(cur));
+  } catch {
+    // ignore
+  }
 }
 
 export async function fetchWebPageText(

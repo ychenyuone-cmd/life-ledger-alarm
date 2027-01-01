@@ -13,6 +13,7 @@ import {
   getApiBase,
   setApiBase,
   type AlarmItem,
+  type AlarmFeedback,
   type LedgerSummary,
   type NutritionToday,
   type PantryItem,
@@ -579,6 +580,49 @@ const nowIso = () => {
 };
 
 /** 统一双模式数据网关：根据设置自动路由到本地离线存储或在线后端服务。 */
+export interface AchievementBadge {
+  id: string;
+  icon: string;
+  title: string;
+  desc: string;
+  unlocked: boolean;
+  progressText: string;
+}
+
+export interface AchievementStats {
+  todayTotal: number;
+  todayDone: number;
+  todayCompletionPct: number;
+  todayAvgRating: number;
+  todayIncome: number;
+  todayFeedbackList: AlarmItem[];
+  totalDoneCount: number;
+  wakeupCount: number;
+  sleepCount: number;
+  deliveryCount: number;
+  deliveryIncome: number;
+  resaleCount: number;
+  resaleIncome: number;
+  mealCount: number;
+  choresCount: number;
+  badges: AchievementBadge[];
+}
+
+export function inferTaskTypeFromText(text: string): TaskType {
+  if (/起床|晨起|叫醒/.test(text)) return 'wakeup';
+  if (/睡觉|晚安|入睡|早点睡|准备休息/.test(text)) return 'sleep';
+  if (/早饭|早餐|喝牛奶/.test(text)) return 'breakfast';
+  if (/早午饭|午饭|午餐|中午饭/.test(text)) return 'lunch';
+  if (/晚饭|晚餐|夜宵/.test(text)) return 'dinner';
+  if (/吃饭|做饭|用餐/.test(text)) return 'meal';
+  if (/跑单|接单|外卖单|冲单/.test(text)) return 'delivery';
+  if (/代销|特产|发圈|发厂家|寄出|一件代发/.test(text)) return 'resale';
+  if (/买菜|采购|超市|菜市场/.test(text)) return 'grocery';
+  if (/打扫|洗衣|晒衣|晾衣|收衣|拖地|扫地|洗碗|清理厨房|家务/.test(text)) return 'chores';
+  if (/还款|账单|交费|水电|房租/.test(text)) return 'bill';
+  return 'general';
+}
+
 export const store = {
   async listLearnedRules(): Promise<LearnedRule[]> {
     const db = loadLocal();
@@ -628,6 +672,135 @@ export const store = {
     const db = loadLocal();
     db.learnedRules = (db.learnedRules || []).filter((r) => r.id !== id);
     saveLocal(db);
+  },
+
+  getAchievementStats(): AchievementStats {
+    const db = loadLocal();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const now = new Date();
+    const todayPrefix = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+    const todayAlarms = db.alarms.filter((a) => a.remind_at.startsWith(todayPrefix));
+    const todayDoneAlarms = todayAlarms.filter((a) => a.status === 'done');
+    const todayTotal = todayAlarms.filter((a) => a.status !== 'skipped').length;
+    const todayDone = todayDoneAlarms.length;
+    const todayCompletionPct = todayTotal > 0 ? Math.min(100, Math.round((todayDone / todayTotal) * 100)) : 0;
+
+    const ratings = todayDoneAlarms.map((a) => a.feedback?.rating || 0).filter((r) => r > 0);
+    const todayAvgRating =
+      ratings.length > 0 ? Number((ratings.reduce((s, r) => s + r, 0) / ratings.length).toFixed(1)) : 0;
+
+    const todayIncome = db.transactions
+      .filter((t) => t.tx_type === 'income' && t.tx_time.startsWith(todayPrefix))
+      .reduce((s, t) => s + t.amount, 0);
+
+    const allDone = db.alarms.filter((a) => a.status === 'done');
+    const effType = (a: AlarmItem): TaskType => {
+      if (a.task_type && a.task_type !== 'general' && a.task_type !== 'meal' && a.task_type !== 'bill') {
+        return a.task_type;
+      }
+      return inferTaskTypeFromText(a.title);
+    };
+
+    const wakeupCount = allDone.filter((a) => effType(a) === 'wakeup').length;
+    const sleepCount = allDone.filter((a) => effType(a) === 'sleep').length;
+    const deliveryCount = allDone.filter((a) => effType(a) === 'delivery').length;
+    const resaleCount = allDone.filter((a) => effType(a) === 'resale').length;
+    const mealCount = allDone.filter((a) =>
+      ['breakfast', 'lunch', 'dinner', 'meal'].includes(effType(a)),
+    ).length;
+    const choresCount = allDone.filter((a) => ['chores', 'grocery'].includes(effType(a))).length;
+
+    const deliveryIncome = db.transactions
+      .filter((t) => t.tx_type === 'income' && t.category.includes('跑单'))
+      .reduce((s, t) => s + t.amount, 0);
+    const resaleIncome = db.transactions
+      .filter((t) => t.tx_type === 'income' && /(代销|特产)/.test(t.category))
+      .reduce((s, t) => s + t.amount, 0);
+
+    const totalDoneCount = allDone.length;
+
+    const badges: AchievementBadge[] = [
+      {
+        id: 'wakeup',
+        icon: '🌅',
+        title: '早起达人',
+        desc: '完成起床闹铃并打卡反馈',
+        unlocked: wakeupCount >= 1,
+        progressText: `${wakeupCount}/1 次`,
+      },
+      {
+        id: 'sleep',
+        icon: '🌙',
+        title: '规律好眠',
+        desc: '按时执行睡觉闹铃复盘',
+        unlocked: sleepCount >= 1,
+        progressText: `${sleepCount}/1 次`,
+      },
+      {
+        id: 'delivery',
+        icon: '🛵',
+        title: '跑单冲锋手',
+        desc: '累计完成跑单提醒或创收达 ¥500',
+        unlocked: deliveryCount >= 2 || deliveryIncome >= 500,
+        progressText: `${deliveryCount} 单期 · ¥${Math.round(deliveryIncome)}`,
+      },
+      {
+        id: 'resale',
+        icon: '📦',
+        title: '代销掌柜',
+        desc: '完成特产代销任务或累计创收 ¥300',
+        unlocked: resaleCount >= 1 || resaleIncome >= 300,
+        progressText: `${resaleCount} 次 · ¥${Math.round(resaleIncome)}`,
+      },
+      {
+        id: 'meal',
+        icon: '🍱',
+        title: '三餐守时星',
+        desc: '累计按时完成早/午/晚饭打卡 3 次',
+        unlocked: mealCount >= 3,
+        progressText: `${mealCount}/3 餐`,
+      },
+      {
+        id: 'chores',
+        icon: '🧹',
+        title: '居家整洁家',
+        desc: '累计完成家务/洗衣/买菜 2 次',
+        unlocked: choresCount >= 2,
+        progressText: `${choresCount}/2 次`,
+      },
+      {
+        id: 'master',
+        icon: '🏆',
+        title: '行动满贯王',
+        desc: '累计完成 10 项带结果反馈的日程',
+        unlocked: totalDoneCount >= 10,
+        progressText: `${totalDoneCount}/10 项`,
+      },
+    ];
+
+    const todayFeedbackList = [...todayDoneAlarms].sort((a, b) =>
+      (b.completed_at || b.remind_at).localeCompare(a.completed_at || a.remind_at),
+    );
+
+    return {
+      todayTotal,
+      todayDone,
+      todayCompletionPct,
+      todayAvgRating,
+      todayIncome: Number(todayIncome.toFixed(2)),
+      todayFeedbackList,
+      totalDoneCount,
+      wakeupCount,
+      sleepCount,
+      deliveryCount,
+      deliveryIncome: Number(deliveryIncome.toFixed(2)),
+      resaleCount,
+      resaleIncome: Number(resaleIncome.toFixed(2)),
+      mealCount,
+      choresCount,
+      badges,
+    };
   },
 
   getGlobalUnsettledSummary(): { receivable: number; payable: number; count: number } {
@@ -956,6 +1129,25 @@ export const store = {
         logged_at: nowIso(),
       });
     }
+    const autoSummary = payload?.feedback?.summary
+      ? payload.feedback.summary
+      : payload?.dish_name
+        ? `已用餐：${payload.dish_name}${finalAmt ? `（¥${finalAmt}）` : ''}`
+        : payload?.grocery_items && payload.grocery_items.length > 0
+          ? `已采购入库 ${payload.grocery_items.length} 样：${payload.grocery_items.slice(0, 3).join('、')}${finalAmt ? `（¥${finalAmt}）` : ''}`
+          : finalAmt && finalAmt > 0
+            ? `已结算入账 ${alarm.tx_type === 'income' ? '+' : '-'}¥${finalAmt}`
+            : payload?.note?.trim() || `已完成：${alarm.title}`;
+    const startMs = new Date(alarm.remind_at).getTime();
+    const endMs = alarm.end_at ? new Date(alarm.end_at).getTime() : startMs + 30 * 60000;
+    const onTime = payload?.feedback?.finished_on_time ?? (Number.isNaN(endMs) ? true : Date.now() <= endMs + 20 * 60000);
+    alarm.feedback = {
+      rating: payload?.feedback?.rating ?? (onTime ? 5 : 4),
+      summary: autoSummary,
+      tags: payload?.feedback?.tags || (onTime ? ['按时完成'] : ['已补完成']),
+      finished_on_time: onTime,
+      recorded_at: nowIso(),
+    } as AlarmFeedback;
     saveLocal(db);
   },
 
@@ -1710,7 +1902,9 @@ export const store = {
       const todayAlarms = db.alarms.filter((a) => a.remind_at.startsWith(todayPrefix));
       if (/(吃饭|餐|早饭|午饭|晚饭|吃法)/.test(text)) {
         const mealAlarms = todayAlarms.filter(
-          (a) => a.task_type === 'meal' || Boolean(detectMealSlot(a.title, a.remind_at)),
+          (a) =>
+            ['meal', 'breakfast', 'lunch', 'dinner'].includes(a.task_type) ||
+            Boolean(detectMealSlot(a.title, a.remind_at)),
         );
         if (mealAlarms.length === 0) {
           return { action: 'query', message: '今天目前还没有安排吃饭/做饭日程。' };
@@ -1750,17 +1944,18 @@ export const store = {
         `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 
       const template: Array<[number, number, number, number, string, string, TaskType, 'income' | undefined, string | undefined]> = [
-        [8, 0, 8, 30, '起床洗漱 + 喝温水', '拉开窗帘通风，开启元气一天', 'general', undefined, undefined],
-        [8, 30, 9, 15, '打扫卫生 + 启动洗衣机', '整理卧室桌面、扫地拖地，顺手把衣服丢进洗衣机', 'general', undefined, undefined],
-        [9, 30, 10, 15, '开始：特产代销选品发圈 + 晾衣服', '发1-2款高转化特产图文，顺手把洗好的衣服晾起来', 'general', undefined, undefined],
-        [10, 30, 11, 10, '开始做早午饭 + 吃饭', '错峰吃好优质蛋白+主食，避免午高峰低血糖', 'meal', undefined, undefined],
-        [11, 15, 14, 0, '开始：午高峰跑单', '专注接单，下一日程开始时再填本时段跑单收入', 'bill', 'income', '跑单收入'],
-        [14, 0, 14, 45, '开始：特产代销核对订单发厂家', '提交一件代发订单，下一项开始时填代销利润', 'bill', 'income', '特产代销'],
+        [8, 0, 8, 30, '起床洗漱 + 喝温水', '拉开窗帘通风，开启元气一天', 'wakeup', undefined, undefined],
+        [8, 30, 9, 0, '吃早饭 / 喝牛奶补能量', '简单高蛋白早餐，稳稳开启上午状态', 'breakfast', undefined, undefined],
+        [9, 0, 9, 45, '打扫卫生 + 启动洗衣机', '整理卧室桌面、扫地拖地，顺手把衣服丢进洗衣机', 'chores', undefined, undefined],
+        [9, 45, 10, 25, '开始：特产代销选品发圈 + 晾衣服', '发1-2款高转化特产图文，顺手把洗好的衣服晾起来', 'resale', undefined, undefined],
+        [10, 30, 11, 10, '开始做午饭 + 吃饭', '错峰吃好优质蛋白+主食，避免午高峰低血糖', 'lunch', undefined, undefined],
+        [11, 15, 14, 0, '开始：午高峰跑单', '专注接单，结束后直接填本时段跑单收入', 'delivery', 'income', '跑单收入'],
+        [14, 0, 14, 45, '开始：特产代销核对订单发厂家', '提交一件代发订单，完成后填代销利润', 'resale', 'income', '特产代销'],
         [16, 40, 17, 20, '开始：晚高峰前顺路买菜', '按采购核对单买菜，结束后填花费并入库', 'grocery', undefined, undefined],
-        [17, 30, 20, 30, '开始：晚高峰跑单', '专注晚高峰冲单，20:30 做晚饭时再填跑单收入', 'bill', 'income', '跑单收入'],
-        [20, 30, 21, 20, '开始做晚饭 + 吃饭', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'meal', undefined, undefined],
-        [21, 30, 22, 10, '收衣服 / 清理厨房 + 全天收支核对', '洗碗擦灶台、收晾干的衣服，核对跑单与代销利润', 'general', undefined, undefined],
-        [22, 30, 23, 0, '洗漱准备休息', '放下手机早点睡，明天精神饱满', 'general', undefined, undefined],
+        [17, 30, 20, 30, '开始：晚高峰跑单', '专注晚高峰冲单，20:30 完成后填跑单收入', 'delivery', 'income', '跑单收入'],
+        [20, 30, 21, 20, '开始做晚饭 + 吃饭', '结合冰箱食材15分钟做顿热饭，注意补蔬菜', 'dinner', undefined, undefined],
+        [21, 30, 22, 10, '收衣服 / 清理厨房 + 全天收支核对', '洗碗擦灶台、收晾干的衣服，复盘全天成就与收支', 'chores', undefined, undefined],
+        [22, 30, 23, 0, '洗漱准备睡觉休息', '放下手机早点睡，明天精神饱满', 'sleep', undefined, undefined],
       ];
 
       const upcomingToday = template.filter(([h, m]) => {
@@ -1835,7 +2030,7 @@ export const store = {
           title,
           description: finalDesc,
           task_type,
-          priority: task_type === 'bill' ? 'high' : 'medium',
+          priority: task_type === 'delivery' || task_type === 'resale' || task_type === 'bill' ? 'high' : 'medium',
           subtasks,
           remind_at: startIso,
           end_at: endIso,
@@ -1861,15 +2056,9 @@ export const store = {
       };
     }
 
-    // 4. 单条日程指令（按餐次与时间冲突防重）
-    if (/(提醒|闹铃|闹钟|买菜|吃饭|早饭|午饭|晚饭|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
-      const task_type: TaskType = text.includes('买菜')
-        ? 'grocery'
-        : /(吃饭|早饭|午饭|晚饭|早餐|午餐|晚餐)/.test(text)
-          ? 'meal'
-          : text.includes('还')
-            ? 'bill'
-            : 'general';
+    // 4. 单条日程指令（细分 10 大任务类型并按餐次与时间冲突防重）
+    if (/(提醒|闹铃|闹钟|起床|睡觉|休息|晚安|买菜|吃饭|早饭|午饭|晚饭|早餐|午餐|晚餐|跑单|代销|打扫|洗衣|还款)/.test(text) && !/(花了|消费|支出|付了)/.test(text)) {
+      const task_type: TaskType = inferTaskTypeFromText(text);
       const target = new Date(Date.now() + 30 * 60000);
       const m = text.match(/(\d{1,2})[点:：](\d{1,2})?/);
       if (m) {
@@ -2000,7 +2189,7 @@ export async function previewAiCommand(
           '{\n' +
           '  "kind": "reply" 或 "actions",\n' +
           '  "summary": "简明中文说明（如回答问题或概括即将执行的操作）",\n' +
-          '  "alarms": [{"title":"","description":"","task_type":"general|meal|grocery|bill","remind_at":"YYYY-MM-DDTHH:mm:00","end_at":"YYYY-MM-DDTHH:mm:00"}],\n' +
+          '  "alarms": [{"title":"","description":"","task_type":"wakeup|sleep|breakfast|lunch|dinner|delivery|resale|grocery|chores|general","remind_at":"YYYY-MM-DDTHH:mm:00","end_at":"YYYY-MM-DDTHH:mm:00"}],\n' +
           '  "transactions": [{"tx_type":"expense|income","amount":数字,"category":"餐饮|买菜|跑单收入|跑单成本|特产代销|其他","account":"微信|支付宝|信用卡|银行卡","note":"","counterparty":"往来对象如跑单平台/特产客户/特产厂家/菜市场/超市/外卖平台/家人/朋友","settlement_status":"settled|receivable|payable","related_title":"关联日程名可选"}],\n' +
           '  "deleteIds": [数字id]\n' +
           '}\n' +
@@ -2236,14 +2425,8 @@ export async function previewAiCommand(
     }
   }
 
-  // 通用单条日程提案（支持 “16点半买菜”、“明天9点半发圈”、“提醒我洗衣服” 等）
-  const task_type: TaskType = text.includes('买菜')
-    ? 'grocery'
-    : /(吃饭|早饭|午饭|晚饭|早餐|午餐|晚餐|做饭)/.test(text)
-      ? 'meal'
-      : /(还款|跑单|代销|收款|交费)/.test(text)
-        ? 'bill'
-        : 'general';
+  // 通用单条日程提案（支持 “16点半买菜”、“明天9点半发圈”、“提醒我洗衣服” 等，精确匹配细分类型）
+  const task_type: TaskType = inferTaskTypeFromText(text);
   const target = new Date(Date.now() + 30 * 60000);
   const m = text.match(/(\d{1,2})\s*[点:：]\s*(\d{1,2}|半)?/);
   if (m) {

@@ -28,12 +28,17 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (title == null || title.isEmpty()) {
             title = "小满生活日程闹铃";
         }
+        String taskType = intent.getStringExtra("alarm_task_type");
+        if (taskType == null || taskType.isEmpty()) {
+            taskType = "general";
+        }
 
         // 启动前台响铃服务（确保即便系统未自动亮屏，闹钟铃声和震动也能持续响起）
         try {
             Intent serviceIntent = new Intent(context, AlarmSoundService.class);
             serviceIntent.putExtra("alarm_id", id);
             serviceIntent.putExtra("alarm_title", title);
+            serviceIntent.putExtra("alarm_task_type", taskType);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(serviceIntent);
             } else {
@@ -47,13 +52,17 @@ public class AlarmReceiver extends BroadcastReceiver {
         Intent ringIntent = new Intent(context, AlarmRingingActivity.class);
         ringIntent.putExtra("alarm_id", id);
         ringIntent.putExtra("alarm_title", title);
+        ringIntent.putExtra("alarm_task_type", taskType);
         ringIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
+        int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                : PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent fullScreenPi = PendingIntent.getActivity(
                 context,
                 id + 10000,
                 ringIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                pFlags
         );
 
         // 若已授予悬浮窗权限，先唤醒屏幕再直接弹出全屏响铃界面（在 Android 14+ 上可完美替代被系统回收的 FullScreenIntent）
@@ -107,7 +116,10 @@ public class AlarmReceiver extends BroadcastReceiver {
                     .setFullScreenIntent(fullScreenPi, true)
                     .build();
 
-            nm.notify(id + 20000, notif);
+            try {
+                nm.notify(id + 20000, notif);
+            } catch (Throwable ignored) {
+            }
         }
     }
 }

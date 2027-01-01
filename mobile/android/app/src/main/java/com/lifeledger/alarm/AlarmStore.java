@@ -36,6 +36,7 @@ public class AlarmStore {
         public String title;
         public long triggerAtMs;
         public boolean exact;
+        public String taskType = "general";
     }
 
     private static int pendingFlags() {
@@ -46,12 +47,18 @@ public class AlarmStore {
     }
 
     public static synchronized boolean scheduleAndSave(Context ctx, int id, String title, long triggerAtMs) {
+        return scheduleAndSave(ctx, id, title, triggerAtMs, "general");
+    }
+
+    public static synchronized boolean scheduleAndSave(Context ctx, int id, String title, long triggerAtMs, String taskType) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return false;
+        String safeType = (taskType == null || taskType.trim().isEmpty()) ? "general" : taskType.trim();
 
         Intent intent = new Intent(ctx, AlarmReceiver.class);
         intent.putExtra("alarm_id", id);
         intent.putExtra("alarm_title", title);
+        intent.putExtra("alarm_task_type", safeType);
         PendingIntent pi = PendingIntent.getBroadcast(ctx, id, intent, pendingFlags());
 
         Intent showIntent = new Intent(ctx, MainActivity.class);
@@ -72,16 +79,19 @@ public class AlarmStore {
                     am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
                 }
                 usedExact = true;
-            } catch (SecurityException se) {
+            } catch (Throwable se) {
                 usedExact = false;
             }
         }
 
         if (!usedExact) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
-            } else {
-                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                }
+            } catch (Throwable ignored) {
             }
         }
 
@@ -98,6 +108,7 @@ public class AlarmStore {
         sa.title = title;
         sa.triggerAtMs = triggerAtMs;
         sa.exact = usedExact;
+        sa.taskType = safeType;
         next.add(sa);
         saveAll(ctx, next);
         updateGuardNotification(ctx, next);
@@ -162,7 +173,7 @@ public class AlarmStore {
         List<SavedAlarm> valid = new ArrayList<>();
         for (SavedAlarm item : list) {
             if (item.triggerAtMs > now) {
-                scheduleAndSave(ctx, item.id, item.title, item.triggerAtMs);
+                scheduleAndSave(ctx, item.id, item.title, item.triggerAtMs, item.taskType);
                 valid.add(item);
             }
         }
@@ -254,6 +265,7 @@ public class AlarmStore {
                 sa.title = obj.optString("title", "小满生活日程");
                 sa.triggerAtMs = obj.optLong("triggerAtMs", 0L);
                 sa.exact = obj.optBoolean("exact", false);
+                sa.taskType = obj.optString("taskType", "general");
                 if (sa.triggerAtMs > 0) res.add(sa);
             }
         } catch (Throwable ignored) {
@@ -270,6 +282,7 @@ public class AlarmStore {
                 obj.put("title", item.title);
                 obj.put("triggerAtMs", item.triggerAtMs);
                 obj.put("exact", item.exact);
+                obj.put("taskType", item.taskType != null ? item.taskType : "general");
                 arr.put(obj);
             }
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

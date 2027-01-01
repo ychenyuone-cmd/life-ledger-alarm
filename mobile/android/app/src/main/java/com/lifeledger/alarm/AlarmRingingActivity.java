@@ -34,6 +34,7 @@ public class AlarmRingingActivity extends Activity {
     private static final String PREFS_NAME = "LifeLedgerAlarmPrefs";
     private int alarmId;
     private String alarmTitle;
+    private String alarmTaskType = "general";
     private PowerManager.WakeLock wakeLock;
 
     @Override
@@ -70,6 +71,19 @@ public class AlarmRingingActivity extends Activity {
         alarmId = getIntent().getIntExtra("alarm_id", 1);
         alarmTitle = getIntent().getStringExtra("alarm_title");
         if (alarmTitle == null || alarmTitle.isEmpty()) alarmTitle = "小满生活日程闹铃";
+        alarmTaskType = getIntent().getStringExtra("alarm_task_type");
+        if (alarmTaskType == null || alarmTaskType.isEmpty()) {
+            if (alarmTitle.contains("起床")) alarmTaskType = "wakeup";
+            else if (alarmTitle.contains("睡") || alarmTitle.contains("休息")) alarmTaskType = "sleep";
+            else if (alarmTitle.contains("早饭") || alarmTitle.contains("早餐")) alarmTaskType = "breakfast";
+            else if (alarmTitle.contains("午饭") || alarmTitle.contains("午餐")) alarmTaskType = "lunch";
+            else if (alarmTitle.contains("晚饭") || alarmTitle.contains("晚餐")) alarmTaskType = "dinner";
+            else if (alarmTitle.contains("跑单")) alarmTaskType = "delivery";
+            else if (alarmTitle.contains("代销") || alarmTitle.contains("特产")) alarmTaskType = "resale";
+            else if (alarmTitle.contains("买菜")) alarmTaskType = "grocery";
+            else if (alarmTitle.contains("打扫") || alarmTitle.contains("洗衣") || alarmTitle.contains("收衣")) alarmTaskType = "chores";
+            else alarmTaskType = "general";
+        }
 
         buildSamsungStyleUi();
     }
@@ -103,7 +117,47 @@ public class AlarmRingingActivity extends Activity {
 
     private void buildSamsungStyleUi() {
         float d = getResources().getDisplayMetrics().density;
-        boolean isWakeUp = alarmTitle.contains("起床");
+        boolean isWakeUp = "wakeup".equals(alarmTaskType) || alarmTitle.contains("起床");
+        String brandText = "⏰ 小满生活 · 日程开始提醒";
+        String brandColor = "#60A5FA";
+        String promptText = "是否接受并开始当前任务？";
+        if ("wakeup".equals(alarmTaskType) || isWakeUp) {
+            brandText = "🌅 小满生活 · 起床闹铃";
+            brandColor = "#FDBA74";
+            promptText = "准备起床开启元气一天了吗？";
+        } else if ("sleep".equals(alarmTaskType)) {
+            brandText = "🌙 小满生活 · 睡觉闹铃";
+            brandColor = "#C4B5FD";
+            promptText = "今天辛苦了，准备放下手机早点睡吧";
+        } else if ("breakfast".equals(alarmTaskType)) {
+            brandText = "🥣 小满生活 · 早饭提醒";
+            brandColor = "#FCD34D";
+            promptText = "按时吃早饭补充上午能量";
+        } else if ("lunch".equals(alarmTaskType)) {
+            brandText = "🍱 小满生活 · 午饭提醒";
+            brandColor = "#FB923C";
+            promptText = "吃顿均衡午饭，下午更有精神";
+        } else if ("dinner".equals(alarmTaskType)) {
+            brandText = "🍲 小满生活 · 晚饭提醒";
+            brandColor = "#F97316";
+            promptText = "按时吃晚饭，注意搭配蔬菜蛋白";
+        } else if ("delivery".equals(alarmTaskType)) {
+            brandText = "🛵 小满生活 · 跑单提醒";
+            brandColor = "#34D399";
+            promptText = "准备出车接单了吗？结束后记得填收益";
+        } else if ("resale".equals(alarmTaskType)) {
+            brandText = "📦 小满生活 · 特产代销提醒";
+            brandColor = "#38BDF8";
+            promptText = "该处理特产发圈或核对订单了";
+        } else if ("grocery".equals(alarmTaskType)) {
+            brandText = "🥬 小满生活 · 买菜提醒";
+            brandColor = "#4ADE80";
+            promptText = "按采购清单去买菜补货吧";
+        } else if ("chores".equals(alarmTaskType)) {
+            brandText = "🧹 小满生活 · 家务洗衣提醒";
+            brandColor = "#93C5FD";
+            promptText = "花点时间整理家务，心情更舒畅";
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -112,8 +166,8 @@ public class AlarmRingingActivity extends Activity {
         root.setPadding((int) (26 * d), (int) (64 * d), (int) (26 * d), (int) (40 * d));
 
         TextView brand = new TextView(this);
-        brand.setText(isWakeUp ? "☀️ 小满生活 · 起床闹铃" : "⏰ 小满生活 · 日程开始提醒");
-        brand.setTextColor(Color.parseColor(isWakeUp ? "#FDBA74" : "#60A5FA"));
+        brand.setText(brandText);
+        brand.setTextColor(Color.parseColor(brandColor));
         brand.setTextSize(14f);
         brand.setGravity(Gravity.CENTER);
         root.addView(brand);
@@ -156,8 +210,8 @@ public class AlarmRingingActivity extends Activity {
         ));
 
         TextView titleLabel = new TextView(this);
-        titleLabel.setText(isWakeUp ? "准备起床了吗？" : "是否接受并开始当前任务？");
-        titleLabel.setTextColor(Color.parseColor("#93C5FD"));
+        titleLabel.setText(promptText);
+        titleLabel.setTextColor(Color.parseColor(brandColor));
         titleLabel.setTextSize(13f);
         card.addView(titleLabel);
 
@@ -278,7 +332,7 @@ public class AlarmRingingActivity extends Activity {
     private void scheduleSnoozeMinutes(int minutes) {
         try {
             long nextMs = System.currentTimeMillis() + minutes * 60 * 1000L;
-            AlarmStore.scheduleAndSave(this, alarmId, alarmTitle, nextMs);
+            AlarmStore.scheduleAndSave(this, alarmId, alarmTitle, nextMs, alarmTaskType);
         } catch (Throwable ignored) {
         }
     }

@@ -860,16 +860,74 @@ public class NativeAlarmPlugin extends Plugin {
         }
     }
 
+    private static final String[] RINGTONE_TASK_TYPES = new String[]{
+            "wakeup", "sleep", "breakfast", "lunch", "dinner",
+            "delivery", "resale", "grocery", "chores", "bill", "meal", "general"
+    };
+
+    @PluginMethod
+    public void getCategoryRingtones(PluginCall call) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            JSObject map = new JSObject();
+            for (String t : RINGTONE_TASK_TYPES) {
+                String uri = sp.getString("ringtone_uri_" + t, "");
+                String name = sp.getString("ringtone_name_" + t, "");
+                if (uri != null && !uri.isEmpty()) {
+                    JSObject item = new JSObject();
+                    item.put("uri", uri);
+                    item.put("name", (name != null && !name.isEmpty()) ? name : "专属铃声");
+                    map.put(t, item);
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("items", map);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("items", new JSObject());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void setCategoryRingtone(PluginCall call) {
+        try {
+            String taskType = call.getString("taskType", "general");
+            String uri = call.getString("uri", "");
+            String name = call.getString("name", "");
+            if (taskType == null || taskType.trim().isEmpty()) taskType = "general";
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = sp.edit();
+            if (uri == null || uri.trim().isEmpty()) {
+                ed.remove("ringtone_uri_" + taskType.trim());
+                ed.remove("ringtone_name_" + taskType.trim());
+            } else {
+                ed.putString("ringtone_uri_" + taskType.trim(), uri.trim());
+                ed.putString("ringtone_name_" + taskType.trim(), (name != null && !name.isEmpty()) ? name.trim() : "专属铃声");
+            }
+            ed.apply();
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            call.resolve(ret);
+        }
+    }
+
     @PluginMethod
     public void scheduleNativeAlarm(PluginCall call) {
         try {
             Integer idObj = call.getInt("id", 1);
             int id = idObj != null ? idObj : 1;
             String title = call.getString("title", "日程提醒");
+            String taskType = call.getString("taskType", "general");
             Long triggerObj = call.getLong("triggerAtMs", System.currentTimeMillis() + 5000L);
             long triggerAtMs = triggerObj != null ? triggerObj : (System.currentTimeMillis() + 5000L);
 
-            boolean usedExact = AlarmStore.scheduleAndSave(getContext(), id, title, triggerAtMs);
+            boolean usedExact = AlarmStore.scheduleAndSave(getContext(), id, title, triggerAtMs, taskType);
 
             JSObject ret = new JSObject();
             ret.put("scheduled", true);

@@ -74,59 +74,84 @@ public class AlarmSoundService extends Service {
         int alarmId = intent != null ? intent.getIntExtra("alarm_id", 1) : 1;
         String title = intent != null ? intent.getStringExtra("alarm_title") : "小满生活日程闹铃";
         if (title == null) title = "小满生活日程闹铃";
+        String taskType = intent != null ? intent.getStringExtra("alarm_task_type") : "general";
+        if (taskType == null || taskType.isEmpty()) taskType = "general";
 
         AlarmStore.cancelAndRemove(this, alarmId);
-        createForegroundNotification(alarmId, title);
-        startSoundAndVibrate();
+        boolean fgStarted = createForegroundNotification(alarmId, title);
+        if (!fgStarted) {
+            // 避免 Android 12+ 未成功进入前台被系统 5 秒后强杀弹出“屡次停止运行”
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    @SuppressWarnings("deprecation")
+                    boolean remove = true;
+                    stopForeground(remove);
+                }
+            } catch (Throwable ignored) {
+            }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startSoundAndVibrate(taskType);
         return START_NOT_STICKY;
     }
 
-    private void createForegroundNotification(int alarmId, String title) {
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(
-                    CH_ID,
-                    "闹钟响铃服务",
-                    NotificationManager.IMPORTANCE_HIGH
-            );
-            ch.setSound(null, null);
-            nm.createNotificationChannel(ch);
-        }
-
-        Intent openRing = new Intent(this, AlarmRingingActivity.class);
-        openRing.putExtra("alarm_id", alarmId);
-        openRing.putExtra("alarm_title", title);
-        PendingIntent pi = PendingIntent.getActivity(
-                this, alarmId, openRing, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CH_ID)
-                : new Notification.Builder(this);
-
-        Notification notif = b
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle("⏰ 正在响铃：" + title)
-                .setContentText("点击停止响铃")
-                .setContentIntent(pi)
-                .setOngoing(true)
-                .build();
-
+    private boolean createForegroundNotification(int alarmId, String title) {
         try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                        CH_ID,
+                        "闹钟响铃服务",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+
+            Intent openRing = new Intent(this, AlarmRingingActivity.class);
+            openRing.putExtra("alarm_id", alarmId);
+            openRing.putExtra("alarm_title", title);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, alarmId, openRing, pFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, CH_ID)
+                    : new Notification.Builder(this);
+
+            Notification notif = b
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle("⏰ 正在响铃：" + title)
+                    .setContentText("点击停止响铃")
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .build();
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(30001, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } else {
                 startForeground(30001, notif);
             }
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 
-    private void startSoundAndVibrate() {
+    private void startSoundAndVibrate(String taskType) {
         stopSoundAndVibrate();
         try {
             android.content.SharedPreferences sp = getSharedPreferences("LifeLedgerAlarmPrefs", MODE_PRIVATE);
-            String customUri = sp.getString("alarm_ringtone_uri", "");
+            String typeUri = (taskType != null && !taskType.isEmpty())
+                    ? sp.getString("ringtone_uri_" + taskType, "")
+                    : "";
+            String customUri = (typeUri != null && !typeUri.isEmpty())
+                    ? typeUri
+                    : sp.getString("alarm_ringtone_uri", "");
             Uri uri = (customUri != null && !customUri.isEmpty()) ? Uri.parse(customUri) : null;
             if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);

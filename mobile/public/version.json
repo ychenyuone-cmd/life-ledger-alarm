@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.5.0",
-  "apkVersion": "2.5.0",
+  "webVersion": "v2.6.0",
+  "apkVersion": "2.6.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.5.0 重大更新：1) 晚上21:00后一键安排明日全天日程；2) 新增「🍱 自由搭餐估算营养」长期工具；3) 新增「➕ 新增菜谱 / 豆果链接分析」支持粘贴豆果美食链接自动提取配料、步骤与营养预估。"
+  "releaseNotes": "v2.6.0 重大升级：1) 细化 10 大任务类型（起床/睡觉/早午晚饭/跑单/代销/买菜/家务/通用），支持分类型专属闹铃声与定制锁屏提示；2) 每项任务完成都有结果反馈（复用跑单/代销结算抽屉并新增轻反馈与评分），新增「🏆 今日成就与反馈战报」与成就殿堂；3) 全面去网页化原生体验升级：全站 15 处系统 prompt/confirm 替换为原生弹窗、浅色状态栏沉浸、隐藏滚动条、按压微缩放、Android 返回手势逐层关闭弹窗；4) 同步加固 Android 前台响铃服务与返回回调防闪退保护。"
 }
