@@ -51,7 +51,9 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.6.9';
+const APP_VERSION = 'v0.7.0';
+const APK_DIRECT_URL =
+  'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -79,6 +81,10 @@ export default function App() {
   const [tab, setTab] = useState<TabKey>('timeline');
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('today');
   const [showFinished, setShowFinished] = useState(false);
+  const [showAdvancedConn, setShowAdvancedConn] = useState(false);
+  const [defaultSnooze, setDefaultSnooze] = useState<number>(() =>
+    Number(localStorage.getItem('lifeledger_default_snooze') || 10),
+  );
   const [runMode, setRunModeState] = useState<AppRunMode>(getRunMode());
   const [dark, setDark] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
@@ -1424,119 +1430,181 @@ export default function App() {
         </div>
       )}
 
-      {/* Tab 4: 设置 */}
+      {/* Tab 4: 真正的 App 设置页 */}
       {tab === 'settings' && (
         <div>
           <div className="section-header">
-            <span className="section-title">版本更新与运行模式</span>
+            <span className="section-title">设置</span>
             <span className="status-pill">{APP_VERSION}</span>
           </div>
 
           <div className="timeline-card" style={{ marginBottom: 12 }}>
-            <div className="row-between">
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>小满生活 {APP_VERSION}</div>
-                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                  已接通云端热更新 · 午晚高峰跑单 × 特产代销版
-                </div>
-              </div>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  showToast('正在从云端同步最新界面…');
-                  window.setTimeout(() => window.location.reload(), 400);
-                }}
-              >
-                刷新最新版
-              </button>
-            </div>
-          </div>
-
-          <div className="timeline-card" style={{ marginBottom: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>运行模式</div>
-            <div className="chip-group" style={{ marginTop: 0 }}>
-              <button
-                className={`chip ${runMode === 'local' ? 'selected' : ''}`}
-                onClick={() => {
-                  setRunMode('local');
-                  setRunModeState('local');
-                  void refreshAll();
-                }}
-              >
-                纯本地离线模式（推荐，无需后端）
-              </button>
-              <button
-                className={`chip ${runMode === 'online' ? 'selected' : ''}`}
-                onClick={() => {
-                  setRunMode('online');
-                  setRunModeState('online');
-                  void refreshAll();
-                }}
-              >
-                在线智能模式（连电脑后端）
-              </button>
-            </div>
-          </div>
-
-          <div className="timeline-card">
-            <label style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              在线模式后端地址（仅连电脑时填写，平时留空即可）
-            </label>
-            <input
-              className="input"
-              placeholder="例如 http://192.168.1.2:8000"
-              value={serverInput}
-              onChange={(e) => setServerInput(e.target.value)}
-            />
-            <div className="btn-row">
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 10 }}>闹铃与提醒</div>
+            <div className="btn-row" style={{ marginTop: 0 }}>
               <button
                 className="btn btn-green"
                 style={{ flex: 1 }}
                 onClick={() =>
                   void requestAlarmPermissions().then((ok) =>
-                    showToast(ok ? '通知与闹铃权限已开启' : '请在手机系统设置中允许通知权限'),
+                    showToast(ok ? '通知与闹铃权限已开启' : '请在系统设置中允许通知权限'),
                   )
                 }
               >
-                开启通知权限
+                开启闹铃权限
               </button>
               <button
                 className="btn btn-orange"
                 style={{ flex: 1 }}
                 onClick={() =>
                   void scheduleTestAlarm5Sec().then((ok) =>
-                    showToast(ok ? '已设好 5 秒后测试闹铃，可切回桌面测试' : '请先允许通知权限'),
+                    showToast(ok ? '已设 5 秒后测试闹铃，可锁屏测试' : '请先允许通知权限'),
                   )
                 }
               >
-                测 5 秒后闹铃
+                测 5 秒后响铃
               </button>
             </div>
-            <div className="btn-row">
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>默认推迟时间</div>
+            <div className="chip-group" style={{ marginTop: 6 }}>
+              {[5, 10, 15, 30].map((m) => (
+                <button
+                  key={m}
+                  className={`chip ${defaultSnooze === m ? 'selected' : ''}`}
+                  onClick={() => {
+                    setDefaultSnooze(m);
+                    setAlarmSnooze(m);
+                    localStorage.setItem('lifeledger_default_snooze', String(m));
+                    showToast(`默认推迟已设为 ${m} 分钟`);
+                  }}
+                >
+                  {m} 分钟
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 8 }}>个人档案与偏好</div>
+            <div className="row-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>身体档案与每日热量目标</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  {profile?.height_cm}cm · {profile?.weight_kg}kg · 目标 {nutrition?.targets.calories ?? 2000} kcal
+                </div>
+              </div>
+              <button className="btn btn-soft" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => setShowProfileModal(true)}>
+                修改
+              </button>
+            </div>
+            <div className="row-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>本月支出预算</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  {summary?.budget_limit ? `¥${summary.budget_limit}` : '未设置'}
+                </div>
+              </div>
               <button
                 className="btn btn-soft"
-                style={{ flex: 1 }}
+                style={{ padding: '6px 12px', fontSize: 12 }}
                 onClick={() => {
-                  startRingtone();
-                  window.setTimeout(stopRingtone, 2500);
+                  const raw = window.prompt('设置本月支出预算（元）：', String(summary?.budget_limit ?? 3000));
+                  if (raw && !Number.isNaN(Number(raw))) {
+                    void store.setBudget(Number(raw), currentMonth).then(() => {
+                      showToast('预算已更新');
+                      void refreshAll();
+                    });
+                  }
                 }}
               >
-                试听前台铃声
+                设置
+              </button>
+            </div>
+            <div className="row-between" style={{ paddingTop: 10 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>夜间深色外观</div>
+              <button className="btn btn-soft" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => setDark((d) => !d)}>
+                {dark ? '已开启（切浅色）' : '已关闭（切深色）'}
+              </button>
+            </div>
+          </div>
+
+          <div className="timeline-card" style={{ marginBottom: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 10 }}>版本更新与安装</div>
+            <div className="btn-row" style={{ marginTop: 0 }}>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  showToast('正在同步云端最新界面…');
+                  window.setTimeout(() => window.location.reload(), 400);
+                }}
+              >
+                刷新最新版 ({APP_VERSION})
               </button>
               <button
                 className="btn btn-soft"
-                style={{ flex: 1 }}
-                onClick={() =>
-                  void store.runAiCommand('安排今天日常').then((r) => {
-                    showToast(r.message);
-                    setTab('timeline');
-                    void refreshAll();
-                  })
-                }
+                onClick={() => window.open(APK_DIRECT_URL, '_blank')}
               >
-                <Sparkles size={15} /> 生成跑单+代销日程
+                下载底座 APK
               </button>
             </div>
+          </div>
+
+          <div className="timeline-card">
+            <div
+              className="row-between"
+              style={{ cursor: 'pointer' }}
+              onClick={() => setShowAdvancedConn((s) => !s)}
+            >
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)' }}>
+                高级连接设置（电脑同步/开发调试）
+              </span>
+              <span style={{ fontSize: 12, color: 'var(--primary)' }}>
+                {showAdvancedConn ? '收起' : '展开'}
+              </span>
+            </div>
+            {showAdvancedConn && (
+              <div style={{ marginTop: 12 }}>
+                <div className="chip-group" style={{ marginTop: 0 }}>
+                  <button
+                    className={`chip ${runMode === 'online' ? 'selected' : ''}`}
+                    onClick={() => {
+                      setRunMode('online');
+                      setRunModeState('online');
+                      void refreshAll();
+                    }}
+                  >
+                    云端在线模式
+                  </button>
+                  <button
+                    className={`chip ${runMode === 'local' ? 'selected' : ''}`}
+                    onClick={() => {
+                      setRunMode('local');
+                      setRunModeState('local');
+                      void refreshAll();
+                    }}
+                  >
+                    纯本地模式
+                  </button>
+                </div>
+                <input
+                  className="input"
+                  placeholder="可选：自定义电脑后端地址"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                />
+                <button
+                  className="btn btn-soft"
+                  style={{ width: '100%', marginTop: 8 }}
+                  onClick={() => {
+                    setApiBase(serverInput);
+                    showToast('连接配置已保存');
+                    void refreshAll();
+                  }}
+                >
+                  保存连接地址
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
