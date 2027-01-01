@@ -69,7 +69,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v1.0.0';
+const APP_VERSION = 'v1.0.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -270,14 +270,9 @@ export default function App() {
           );
           await refreshAll();
         } else if (pendingAction.action === 'decline') {
-          const slotStart = (target.remind_at || '').slice(0, 16);
-          const slotEnd = (target.end_at || '').slice(0, 16);
           const firstPendingSub = (target.subtasks || []).find((st) => !st.done);
           await store.skipAlarm(target.id);
-          if (slotStart) setAlarmTime(slotStart);
-          if (slotEnd) setAlarmEndTime(slotEnd);
-          setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
-          setShowAddAlarm(true);
+          openNewAlarmFromParent(target, firstPendingSub?.title);
           showToast(
             firstPendingSub
               ? `不接受原任务，已将子任务「${firstPendingSub.title}」转为新任务`
@@ -326,6 +321,27 @@ export default function App() {
       setToastMsg('');
       toastTimerRef.current = null;
     }, 2500);
+  };
+
+  /** 将原任务（或其子任务）转为新任务时，自动引用原任务的类目、优先级与来源备注。 */
+  const openNewAlarmFromParent = (parent: AlarmItem, subtaskTitle?: string) => {
+    const slotStart = (parent.remind_at || '').slice(0, 16);
+    const slotEnd = (parent.end_at || '').slice(0, 16);
+    if (slotStart) setAlarmTime(slotStart);
+    if (slotEnd) setAlarmEndTime(slotEnd);
+    const cleanTitle = (subtaskTitle || '').trim();
+    setAlarmTitle(cleanTitle);
+    const inferredType: TaskType = /买菜|采购|调料|番茄|牛肉|鸡蛋/.test(cleanTitle)
+      ? 'grocery'
+      : /吃饭|做饭|晚饭|午饭|早饭/.test(cleanTitle)
+        ? 'meal'
+        : /跑单|代销|特产|收款|付|账/.test(cleanTitle)
+          ? 'bill'
+          : parent.task_type;
+    setAlarmType(inferredType);
+    setAlarmPriority(parent.priority || 'medium');
+    setAlarmDesc(cleanTitle ? `源自「${parent.title}」的子任务` : `改排自「${parent.title}」`);
+    setShowAddAlarm(true);
   };
 
   /** 同步关闭全屏响铃弹窗，并做乐观状态更新，彻底杜绝异步回弹重响（点两次才关闭）。 */
@@ -1433,14 +1449,9 @@ export default function App() {
                                       className="btn btn-soft"
                                       style={{ padding: '2px 7px', fontSize: 10 }}
                                       onClick={() => {
-                                        const slotStart = (alarm.remind_at || '').slice(0, 16);
-                                        const slotEnd = (alarm.end_at || '').slice(0, 16);
                                         void store.removeSubtask(alarm.id, st.id).then(() => {
-                                          if (slotStart) setAlarmTime(slotStart);
-                                          if (slotEnd) setAlarmEndTime(slotEnd);
-                                          setAlarmTitle(st.title);
-                                          setShowAddAlarm(true);
-                                          showToast(`已将子任务「${st.title}」转为新任务`);
+                                          openNewAlarmFromParent(alarm, st.title);
+                                          showToast(`已将子任务「${st.title}」转为新任务（已引用类目）`);
                                           void refreshAll();
                                         });
                                       }}
@@ -3044,14 +3055,9 @@ export default function App() {
               onClick={() => {
                 const target = ringingAlarm;
                 dismissRingingOptimistic(target.id, 'skipped');
-                const slotStart = (target.remind_at || '').slice(0, 16);
-                const slotEnd = (target.end_at || '').slice(0, 16);
                 const firstPendingSub = (target.subtasks || []).find((st) => !st.done);
                 void store.skipAlarm(target.id).then(() => {
-                  if (slotStart) setAlarmTime(slotStart);
-                  if (slotEnd) setAlarmEndTime(slotEnd);
-                  setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
-                  setShowAddAlarm(true);
+                  openNewAlarmFromParent(target, firstPendingSub?.title);
                   showToast(
                     firstPendingSub
                       ? `不接受原任务，已将子任务「${firstPendingSub.title}」转为新任务`
@@ -3836,15 +3842,11 @@ export default function App() {
                         style={{ padding: '4px 9px', fontSize: 11 }}
                         onClick={() => {
                           const nextSubs = (adjustModalAlarm.subtasks || []).filter((x) => x.id !== st.id);
-                          const slotStart = (adjustModalAlarm.remind_at || '').slice(0, 16);
-                          const slotEnd = (adjustModalAlarm.end_at || '').slice(0, 16);
-                          void store.updateAlarm(adjustModalAlarm.id, { subtasks: nextSubs }).then(() => {
+                          const parent = adjustModalAlarm;
+                          void store.updateAlarm(parent.id, { subtasks: nextSubs }).then(() => {
                             setAdjustModalAlarm(null);
-                            if (slotStart) setAlarmTime(slotStart);
-                            if (slotEnd) setAlarmEndTime(slotEnd);
-                            setAlarmTitle(st.title);
-                            setShowAddAlarm(true);
-                            showToast(`已将「${st.title}」转为独立新任务`);
+                            openNewAlarmFromParent(parent, st.title);
+                            showToast(`已将「${st.title}」转为独立新任务（已引用原类目）`);
                             void refreshAll();
                           });
                         }}
@@ -3929,15 +3931,11 @@ export default function App() {
               <button
                 className="btn btn-orange"
                 onClick={() => {
-                  const slotStart = (adjustModalAlarm.remind_at || '').slice(0, 16);
-                  const slotEnd = (adjustModalAlarm.end_at || '').slice(0, 16);
-                  const firstPendingSub = (adjustModalAlarm.subtasks || []).find((st) => !st.done);
-                  void store.skipAlarm(adjustModalAlarm.id).then(() => {
+                  const parent = adjustModalAlarm;
+                  const firstPendingSub = (parent.subtasks || []).find((st) => !st.done);
+                  void store.skipAlarm(parent.id).then(() => {
                     setAdjustModalAlarm(null);
-                    if (slotStart) setAlarmTime(slotStart);
-                    if (slotEnd) setAlarmEndTime(slotEnd);
-                    setAlarmTitle(firstPendingSub ? firstPendingSub.title : '');
-                    setShowAddAlarm(true);
+                    openNewAlarmFromParent(parent, firstPendingSub?.title);
                     showToast(
                       firstPendingSub
                         ? `原任务已不接受，已将子任务「${firstPendingSub.title}」转为新任务`

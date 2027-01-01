@@ -1,6 +1,6 @@
 {
-  "webVersion": "v1.0.0",
+  "webVersion": "v1.0.1",
   "apkVersion": "2.0.0",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "notes": "小满生活 v1.0.0 / 2.0.0 正式大版本：固定签名永久免卸载覆盖升级、三星级独立响铃闭环、居中现代时间轴、个人健康中心、全功能账本及全链路隐私安全加固"
+  "notes": "升级 v1.0.1：子任务转为新任务时自动引用原任务类目、优先级与来源备注"
 }
