@@ -11,7 +11,11 @@ import {
   type Transaction,
   type UserProfile,
 } from './api';
-import { RICH_RECIPES } from './recipes';
+import {
+  COMMON_COOKWARE,
+  COMMON_SEASONINGS,
+  RICH_RECIPES,
+} from './recipes';
 
 export type AppRunMode = 'online' | 'local';
 
@@ -31,6 +35,8 @@ interface LocalStoreState {
   transactions: Transaction[];
   alarms: AlarmItem[];
   pantry: PantryItem[];
+  seasonings: string[];
+  cookware: string[];
   mealLogs: NutritionToday['logs'];
   budgets: Record<string, number>;
   profile: Omit<UserProfile, 'targets'>;
@@ -42,6 +48,8 @@ function defaultLocalState(): LocalStoreState {
     transactions: [],
     alarms: [],
     pantry: [],
+    seasonings: ['盐', '食用油', '生抽', '蒜', '姜'],
+    cookware: ['炒锅', '汤锅', '电饭煲'],
     mealLogs: [],
     budgets: {},
     profile: {
@@ -514,15 +522,24 @@ export const store = {
     };
     const targets = calcTargets(db.profile);
     const pantryText = db.pantry.map((p) => p.name).join(' ');
+    const mySeasonings = db.seasonings || [];
+    const myCookware = db.cookware || [];
     const enriched = RICH_RECIPES.map((r) => {
-      const mainNames = r.ingredients_detail
-        .filter((i) => i.group === '主料')
+      const mainItems = r.ingredients_detail.filter((i) => i.group === '主料');
+      const matched_pantry = mainItems
+        .filter((i) => db.pantry.some((p) => i.name.includes(p.name) || p.name.includes(i.name)))
         .map((i) => i.name);
-      const matched_pantry = mainNames.filter((n) =>
-        db.pantry.some((p) => n.includes(p.name) || p.name.includes(n)),
-      );
-      const to_buy = mainNames.filter((n) => !matched_pantry.includes(n));
-      return { ...r, matched_pantry, to_buy };
+      const to_buy = mainItems
+        .filter((i) => !matched_pantry.includes(i.name))
+        .map((i) => `${i.name} ${i.amount}`);
+      const missing_seasonings = r.ingredients_detail
+        .filter((i) => i.group === '调料' && !mySeasonings.some((s) => i.name.includes(s)))
+        .map((i) => `${i.name} ${i.amount}`);
+      const missing_cookware =
+        r.mode === 'home'
+          ? r.cookware.filter((cw) => !myCookware.includes(cw))
+          : [];
+      return { ...r, matched_pantry, to_buy, missing_seasonings, missing_cookware };
     });
     const hour = new Date().getHours();
     const meal_slot = hour < 10 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '加餐' : '晚餐';
@@ -629,6 +646,30 @@ export const store = {
       expiring_count: 0,
       insights: ['当前为本地离线模式，所有数据保存在本机。'],
     };
+  },
+
+  getKitchenSetup(): {
+    seasonings: string[];
+    cookware: string[];
+    allSeasonings: string[];
+    allCookware: string[];
+  } {
+    const db = loadLocal();
+    return {
+      seasonings: db.seasonings || [],
+      cookware: db.cookware || [],
+      allSeasonings: COMMON_SEASONINGS,
+      allCookware: COMMON_COOKWARE,
+    };
+  },
+
+  toggleKitchenItem(kind: 'seasoning' | 'cookware', name: string): void {
+    const db = loadLocal();
+    const list = kind === 'seasoning' ? db.seasonings || [] : db.cookware || [];
+    const next = list.includes(name) ? list.filter((x) => x !== name) : [...list, name];
+    if (kind === 'seasoning') db.seasonings = next;
+    else db.cookware = next;
+    saveLocal(db);
   },
 
   async runAiCommand(rawText: string): Promise<{ action: string; message: string }> {

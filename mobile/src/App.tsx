@@ -51,7 +51,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.5.1';
+const APP_VERSION = 'v0.5.2';
 
 type TabKey = 'timeline' | 'nutrition' | 'ledger' | 'settings';
 type TimelineFilter = 'today' | 'tomorrow' | 'all';
@@ -336,14 +336,29 @@ export default function App() {
     await refreshAll();
   };
 
-  const handleAddMissingToGrocery = async (missing: string[]) => {
+  const handleAddMissingToGrocery = async (
+    dishName: string,
+    missingMain: string[],
+    missingSeasonings: string[] = [],
+  ) => {
+    const allItems = [...missingMain, ...missingSeasonings.map((s) => `调料:${s}`)];
+    if (allItems.length === 0) {
+      showToast('家里食材与调料都齐全，直接开火做吧！');
+      return;
+    }
     await store.createAlarm({
-      title: `补买食材：${missing.join('、')}`,
-      description: '由科学菜单缺菜清单自动生成',
+      title: `采购：${dishName.split(' + ')[0]}`,
+      description: `需买 ${allItems.join('、')}`,
       task_type: 'grocery',
+      priority: 'medium',
+      subtasks: allItems.map((label, idx) => ({
+        id: `buy_${Date.now()}_${idx}`,
+        title: label,
+        done: false,
+      })),
       remind_at: targetHourIso(16, 40),
     });
-    showToast(`已生成买菜日程：${missing.join('、')}`);
+    showToast(`已生成 ${allItems.length} 项精确采购核对单！`);
     await refreshAll();
   };
 
@@ -926,23 +941,57 @@ export default function App() {
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 15.5, marginTop: 8 }}>{opt.dish_name}</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{opt.reason}</div>
+                  {opt.cookware && opt.cookware.length > 0 && (
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 5 }}>
+                      需用锅具：{opt.cookware.join('、')}
+                      {opt.missing_cookware && opt.missing_cookware.length > 0 ? (
+                        <span style={{ color: 'var(--red)', marginLeft: 6 }}>
+                          （缺：{opt.missing_cookware.join('、')}）
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
 
                   {opt.matched_pantry && opt.matched_pantry.length > 0 && (
                     <div style={{ fontSize: 12, color: 'var(--green)', marginTop: 6 }}>
                       冰箱已有（做完自动扣减）：{opt.matched_pantry.join('、')}
                     </div>
                   )}
-                  {opt.to_buy && opt.to_buy.length > 0 && (
-                    <div className="row-between" style={{ marginTop: 6 }}>
-                      <span style={{ fontSize: 12, color: 'var(--orange)' }}>
-                        缺少：{opt.to_buy.join('、')}
-                      </span>
+                  {((opt.to_buy && opt.to_buy.length > 0) ||
+                    (opt.missing_seasonings && opt.missing_seasonings.length > 0)) && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--orange-soft)',
+                        fontSize: 12,
+                      }}
+                    >
+                      {opt.to_buy && opt.to_buy.length > 0 && (
+                        <div style={{ color: 'var(--orange)' }}>
+                          <strong>需买主料：</strong>
+                          {opt.to_buy.join('、')}
+                        </div>
+                      )}
+                      {opt.missing_seasonings && opt.missing_seasonings.length > 0 && (
+                        <div style={{ color: 'var(--red)', marginTop: 3 }}>
+                          <strong>缺调料：</strong>
+                          {opt.missing_seasonings.join('、')}
+                        </div>
+                      )}
                       <button
                         className="btn btn-soft"
-                        style={{ padding: '4px 9px', fontSize: 11 }}
-                        onClick={() => void handleAddMissingToGrocery(opt.to_buy || [])}
+                        style={{ marginTop: 6, padding: '5px 10px', fontSize: 11.5, width: '100%' }}
+                        onClick={() =>
+                          void handleAddMissingToGrocery(
+                            opt.dish_name,
+                            opt.to_buy || [],
+                            opt.missing_seasonings || [],
+                          )
+                        }
                       >
-                        + 买菜日程
+                        + 生成精确到 g 的采购核对单（买菜时打勾核对）
                       </button>
                     </div>
                   )}
@@ -1104,6 +1153,48 @@ export default function App() {
                 ))
               )}
             </div>
+
+            {(() => {
+              const kitchen = store.getKitchenSetup();
+              return (
+                <div style={{ marginTop: 14, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
+                    家里常备调料（点亮表示已有，未点亮会提示缺调料）
+                  </div>
+                  <div className="chip-group" style={{ marginTop: 0 }}>
+                    {kitchen.allSeasonings.map((s) => (
+                      <button
+                        key={s}
+                        className={`chip ${kitchen.seasonings.includes(s) ? 'selected' : ''}`}
+                        onClick={() => {
+                          store.toggleKitchenItem('seasoning', s);
+                          void refreshAll();
+                        }}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, margin: '12px 0 6px' }}>
+                    家里现有锅具
+                  </div>
+                  <div className="chip-group" style={{ marginTop: 0 }}>
+                    {kitchen.allCookware.map((cw) => (
+                      <button
+                        key={cw}
+                        className={`chip ${kitchen.cookware.includes(cw) ? 'selected' : ''}`}
+                        onClick={() => {
+                          store.toggleKitchenItem('cookware', cw);
+                          void refreshAll();
+                        }}
+                      >
+                        {cw}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1487,12 +1578,54 @@ export default function App() {
         </div>
       )}
 
-      {/* 买菜完成抽屉 */}
+      {/* 买菜完成 · 采购核对单 & 同步记账入库抽屉 */}
       {groceryModalAlarm && (
         <div className="modal-backdrop" onClick={() => setGroceryModalAlarm(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
-            <h3 style={{ marginTop: 0 }}>买菜完成 · 同步记账 & 入库</h3>
+            <h3 style={{ marginTop: 0 }}>买菜核对 · 同步记账 & 入库</h3>
+            {groceryModalAlarm.subtasks && groceryModalAlarm.subtasks.length > 0 && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: 10,
+                  borderRadius: 12,
+                  background: 'var(--green-soft)',
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--green)', marginBottom: 6 }}>
+                  本次采购清单（买对了打勾核对）：
+                </div>
+                {groceryModalAlarm.subtasks.map((st) => (
+                  <label
+                    key={st.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      padding: '4px 0',
+                      cursor: 'pointer',
+                      textDecoration: st.done ? 'line-through' : 'none',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={st.done}
+                      onChange={() => {
+                        const updated = (groceryModalAlarm.subtasks || []).map((x) =>
+                          x.id === st.id ? { ...x, done: !x.done } : x,
+                        );
+                        setGroceryModalAlarm({ ...groceryModalAlarm, subtasks: updated });
+                        void store.toggleSubtask(groceryModalAlarm.id, st.id).then(refreshAll);
+                      }}
+                    />
+                    <span>{st.title}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>顺手点选入库冰箱的食材：</div>
             <div className="chip-group">
               {COMMON_GROCERIES.map((g) => {
                 const picked = groceryPicked.includes(g);
