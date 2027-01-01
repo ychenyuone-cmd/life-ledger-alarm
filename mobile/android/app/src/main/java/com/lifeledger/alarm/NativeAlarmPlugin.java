@@ -962,62 +962,90 @@ public class NativeAlarmPlugin extends Plugin {
             try {
                 Context ctx = getContext();
                 java.io.File outFile = new java.io.File(ctx.getCacheDir(), "life-ledger-update.apk");
-                if (outFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    outFile.delete();
+                String rawUrl = apkUrl.trim();
+                java.util.List<String> candidates = new java.util.ArrayList<>();
+                if (rawUrl.startsWith("https://github.com/")) {
+                    candidates.add("https://gh-proxy.com/" + rawUrl);
+                    candidates.add("https://mirror.ghproxy.com/" + rawUrl);
+                    candidates.add("https://ghfast.top/" + rawUrl);
                 }
+                candidates.add(rawUrl);
 
-                String currentUrl = apkUrl.trim();
-                java.net.HttpURLConnection conn = null;
-                int code = 0;
-                for (int hop = 0; hop < 6; hop++) {
-                    java.net.URL u = new java.net.URL(currentUrl);
-                    conn = (java.net.HttpURLConnection) u.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(45000);
-                    conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.1.4");
-                    code = conn.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) break;
-                        currentUrl = loc;
-                        continue;
+                boolean downloadedOk = false;
+                int lastCode = 0;
+
+                for (String candUrl : candidates) {
+                    if (outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
                     }
-                    break;
+                    java.net.HttpURLConnection conn = null;
+                    try {
+                        String currentUrl = candUrl;
+                        int code = 0;
+                        for (int hop = 0; hop < 6; hop++) {
+                            java.net.URL u = new java.net.URL(currentUrl);
+                            conn = (java.net.HttpURLConnection) u.openConnection();
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setConnectTimeout(12000);
+                            conn.setReadTimeout(45000);
+                            conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.3.3");
+                            code = conn.getResponseCode();
+                            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                String loc = conn.getHeaderField("Location");
+                                conn.disconnect();
+                                if (loc == null || loc.isEmpty()) break;
+                                currentUrl = loc;
+                                continue;
+                            }
+                            break;
+                        }
+                        lastCode = code;
+                        if (conn == null || code < 200 || code >= 300) {
+                            if (conn != null) conn.disconnect();
+                            continue;
+                        }
+                        try (java.io.InputStream is = conn.getInputStream();
+                             java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = is.read(buf)) != -1) {
+                                fos.write(buf, 0, n);
+                            }
+                            fos.flush();
+                        }
+                        conn.disconnect();
+
+                        // 校验文件大小 >= 1MB 且为有效 ZIP/APK 魔数 ('P', 'K')
+                        if (outFile.exists() && outFile.length() >= 1024 * 1024) {
+                            byte[] magic = new byte[2];
+                            try (java.io.FileInputStream fis = new java.io.FileInputStream(outFile)) {
+                                if (fis.read(magic) == 2 && magic[0] == 0x50 && magic[1] == 0x4B) {
+                                    downloadedOk = true;
+                                    break;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        if (conn != null) {
+                            try {
+                                conn.disconnect();
+                            } catch (Throwable ignored2) {
+                            }
+                        }
+                    }
                 }
 
-                if (conn == null || code < 200 || code >= 300) {
-                    if (conn != null) conn.disconnect();
-                    // 私有仓库直链会返回 404，降级调起系统浏览器打开（已登录 GitHub 的浏览器可直接下载）
+                if (!downloadedOk) {
                     try {
-                        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl.trim()));
+                        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl));
                         browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         ctx.startActivity(browserIntent);
                     } catch (Throwable ignored) {
                     }
                     ret.put("ok", false);
                     ret.put("fallbackBrowser", true);
-                    ret.put("message", "已调起系统浏览器下载（HTTP " + code + "）");
-                    call.resolve(ret);
-                    return;
-                }
-
-                try (java.io.InputStream is = conn.getInputStream();
-                     java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = is.read(buf)) != -1) {
-                        fos.write(buf, 0, n);
-                    }
-                    fos.flush();
-                }
-                conn.disconnect();
-
-                if (!outFile.exists() || outFile.length() < 1024 * 100) {
-                    ret.put("ok", false);
-                    ret.put("message", "下载的安装包不完整，请改用浏览器下载");
+                    ret.put("message", "直连与镜像均超时（HTTP " + lastCode + "），已自动打开系统浏览器下载");
                     call.resolve(ret);
                     return;
                 }

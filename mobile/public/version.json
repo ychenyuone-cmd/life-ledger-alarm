@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.3.2",
-  "apkVersion": "2.3.2",
+  "webVersion": "v2.3.3",
+  "apkVersion": "2.3.3",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.3.2 彻底根治已删除或清空日程仍在后台不断响铃的幽灵闹钟 Bug：每次同步自动注销所有孤儿系统闹钟。"
+  "releaseNotes": "v2.3.3 新增免 VPN 国内多源加速镜像（gh-proxy / ghproxy / ghfast），支持在 App 内直连检查更新并自动下载拉起覆盖安装。"
 }

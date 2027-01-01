@@ -90,7 +90,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.3.2';
+const APP_VERSION = 'v2.3.3';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -532,8 +532,9 @@ export default function App() {
     try {
       const candidates = Capacitor.isNativePlatform()
         ? [
+            `https://gh-proxy.com/https://raw.githubusercontent.com/ychenyuone-cmd/life-ledger-alarm/main/mobile/public/version.json?t=${Date.now()}`,
+            `https://mirror.ghproxy.com/https://raw.githubusercontent.com/ychenyuone-cmd/life-ledger-alarm/main/mobile/public/version.json?t=${Date.now()}`,
             `https://raw.githubusercontent.com/ychenyuone-cmd/life-ledger-alarm/main/mobile/public/version.json?t=${Date.now()}`,
-            `https://life-ledger-alarm.vercel.app/version.json?t=${Date.now()}`,
           ]
         : [`/version.json?t=${Date.now()}`];
 
