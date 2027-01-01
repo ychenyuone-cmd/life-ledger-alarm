@@ -627,6 +627,19 @@ export const store = {
     return { ...data, targets: calcTargets(data) };
   },
 
+  getWaterToday(): number {
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const raw = localStorage.getItem(`lifeledger_water_${today}`);
+    return raw ? Math.max(0, Number(raw) || 0) : 0;
+  },
+
+  addWater(ml: number): number {
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const next = Math.max(0, this.getWaterToday() + ml);
+    localStorage.setItem(`lifeledger_water_${today}`, String(next));
+    return next;
+  },
+
   async getNutritionToday(): Promise<NutritionToday> {
     if (getRunMode() === 'online' && isCustomBackend()) return api.getNutritionToday();
     const db = loadLocal();

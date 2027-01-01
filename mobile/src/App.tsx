@@ -67,7 +67,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.9.6';
+const APP_VERSION = 'v0.9.7';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -122,6 +122,7 @@ export default function App() {
   const [ringtoneList, setRingtoneList] = useState<RingtoneItem[]>([]);
   const [ringtoneHasNative, setRingtoneHasNative] = useState(true);
   const [guardInfo, setGuardInfo] = useState<ScheduledAlarmGuardInfo>({ count: 0 });
+  const [waterMl, setWaterMl] = useState(() => store.getWaterToday());
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
   const [remoteVer, setRemoteVer] = useState<{
     webVersion: string;
@@ -1401,16 +1402,21 @@ export default function App() {
         </div>
       )}
 
-      {/* Tab 2: 科学营养搭配 & 热量圆环 */}
+      {/* Tab 2: 个人健康中心（体态目标 / 饮水打卡 / 营养膳食 / 库存采购） */}
       {tab === 'nutrition' && (
         <div>
           <div className="hero-card">
             <div className="row-between">
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                  个人科学膳食（{profile?.goal === 'lose' ? '减脂' : profile?.goal === 'gain' ? '增肌' : '均衡'}）
+                  个人健康 · {profile?.goal === 'lose' ? '减脂管理' : profile?.goal === 'gain' ? '增肌管理' : '均衡维持'}
                 </div>
-                <div style={{ fontSize: 14.5, fontWeight: 600, marginTop: 8, lineHeight: 1.5 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#e2e8f0', marginTop: 4 }}>
+                  体重 {profile?.weight_kg ?? 65}kg
+                  {profile?.target_weight_kg ? ` → 目标 ${profile.target_weight_kg}kg` : ''}
+                  {profile?.targets?.bmi ? ` · BMI ${profile.targets.bmi}` : ''}
+                </div>
+                <div style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 6, lineHeight: 1.45 }}>
                   {nutrition?.recommendations.advice}
                 </div>
                 <button
@@ -1424,7 +1430,7 @@ export default function App() {
                   }}
                   onClick={() => setShowProfileModal(true)}
                 >
-                  调整身体档案
+                  健康档案设置
                 </button>
               </div>
               {/* 热量圆环 */}
@@ -1460,6 +1466,67 @@ export default function App() {
             </div>
           </div>
 
+          {/* 今日饮水打卡 */}
+          {(() => {
+            const waterTarget = profile?.targets?.water_ml ?? 2000;
+            const waterPct = Math.min(100, Math.round((waterMl / Math.max(1, waterTarget)) * 100));
+            return (
+              <div className="timeline-card" style={{ marginBottom: 14 }}>
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 700 }}>💧 今日饮水记录</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                      已饮 {waterMl} ml / 建议 {waterTarget} ml ({waterPct}%)
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="btn btn-soft"
+                      style={{ padding: '6px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        const next = store.addWater(250);
+                        setWaterMl(next);
+                        showToast(`饮水 +250ml（今日累计 ${next}ml）`);
+                      }}
+                    >
+                      +250ml
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      style={{ padding: '6px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        const next = store.addWater(500);
+                        setWaterMl(next);
+                        showToast(`饮水 +500ml（今日累计 ${next}ml）`);
+                      }}
+                    >
+                      +500ml
+                    </button>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    height: 6,
+                    borderRadius: 999,
+                    background: 'var(--surface-soft)',
+                    marginTop: 10,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${waterPct}%`,
+                      height: '100%',
+                      borderRadius: 999,
+                      background: 'var(--primary)',
+                      transition: 'width 0.25s ease',
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="timeline-card" style={{ marginBottom: 14 }}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>今日营养达标度</div>
             {[
@@ -1486,7 +1553,7 @@ export default function App() {
 
           <div className="section-header">
             <span className="section-title">
-              <ChefHat size={17} color="var(--orange)" /> 科学推荐菜单 & 做法
+              <ChefHat size={17} color="var(--orange)" /> 今日饮食推荐
             </span>
           </div>
           <div className="timeline-wrapper">
@@ -2303,7 +2370,7 @@ export default function App() {
         </button>
         <button className={`nav-item ${tab === 'nutrition' ? 'active' : ''}`} onClick={() => setTab('nutrition')}>
           <Apple size={20} />
-          <span>膳食</span>
+          <span>健康</span>
         </button>
         <button className={`nav-item ${tab === 'ledger' ? 'active' : ''}`} onClick={() => setTab('ledger')}>
           <Wallet size={20} />
