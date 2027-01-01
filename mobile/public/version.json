@@ -1,6 +1,6 @@
 {
-  "webVersion": "v2.4.0",
-  "apkVersion": "2.4.0",
+  "webVersion": "v2.4.1",
+  "apkVersion": "2.4.1",
   "apkUrl": "https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk",
-  "releaseNotes": "v2.4.0 综合体验升级：1) AI Agent 全面接入今日饮食记录、营养缺口与多轮对话上下文，支持直接推荐菜单；2) 统一保留右下角唯一「🤖 AI 助手」入口；3) 在家做饭自动扣减冰箱库存；4) 账本待收/待付支持跨月全局提醒。"
+  "releaseNotes": "v2.4.1 新增 App 内实时下载进度条、系统通知栏下载进度，以及“安装已下载的安装包”常驻按钮（退出重进或开完未知来源权限回来可直接一键安装）。"
 }

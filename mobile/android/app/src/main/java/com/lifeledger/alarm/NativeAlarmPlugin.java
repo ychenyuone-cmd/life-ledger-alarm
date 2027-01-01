@@ -947,6 +947,134 @@ public class NativeAlarmPlugin extends Plugin {
         });
     }
 
+    private boolean isValidApkFile(java.io.File f) {
+        if (f == null || !f.exists() || f.length() < 1024 * 1024) return false;
+        byte[] magic = new byte[2];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            return fis.read(magic) == 2 && magic[0] == 0x50 && magic[1] == 0x4B;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void updateDownloadNotification(Context ctx, int percent, boolean done, java.io.File apkFile) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String chId = "lifeledger_update_dl";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "应用更新下载", NotificationManager.IMPORTANCE_LOW
+                );
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new android.app.Notification.Builder(ctx, chId)
+                    : new android.app.Notification.Builder(ctx);
+            nb.setSmallIcon(android.R.drawable.stat_sys_download);
+            if (done && apkFile != null && apkFile.exists()) {
+                Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
+                        ctx, ctx.getPackageName() + ".fileprovider", apkFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                PendingIntent pi = PendingIntent.getActivity(ctx, 39998, installIntent, pendingFlags());
+                nb.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setContentTitle("小满生活新版已下载完成")
+                        .setContentText("点击立即覆盖安装更新")
+                        .setProgress(0, 0, false)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+            } else {
+                nb.setContentTitle("正在下载小满生活更新")
+                        .setContentText(percent > 0 ? ("已下载 " + percent + "%") : "正在连接加速节点…")
+                        .setProgress(100, Math.max(0, percent), percent <= 0)
+                        .setOngoing(true);
+            }
+            nm.notify(39998, nb.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void launchApkInstaller(Context ctx, java.io.File outFile, PluginCall call) {
+        JSObject ret = new JSObject();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + ctx.getPackageName())
+                );
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(permIntent);
+            } catch (Throwable ignored) {
+            }
+            ret.put("ok", false);
+            ret.put("needInstallPerm", true);
+            ret.put("message", "安装包已保存！请开启“允许安装未知应用”后返回点击「安装已下载的安装包」");
+            call.resolve(ret);
+            return;
+        }
+        Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
+                ctx, ctx.getPackageName() + ".fileprovider", outFile
+        );
+        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+        installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+        installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ctx.startActivity(installIntent);
+        ret.put("ok", true);
+        ret.put("message", "已打开系统安装界面，请点击“更新”");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getCachedUpdateApk(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            java.io.File outFile = new java.io.File(ctx.getCacheDir(), "life-ledger-update.apk");
+            boolean exists = isValidApkFile(outFile);
+            JSObject ret = new JSObject();
+            ret.put("exists", exists);
+            ret.put("sizeBytes", exists ? outFile.length() : 0L);
+            ret.put(
+                    "updatedAt",
+                    exists
+                            ? new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+                                    .format(new java.util.Date(outFile.lastModified()))
+                            : ""
+            );
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("exists", false);
+            ret.put("sizeBytes", 0L);
+            ret.put("updatedAt", "");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void installCachedApk(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            java.io.File outFile = new java.io.File(ctx.getCacheDir(), "life-ledger-update.apk");
+            if (!isValidApkFile(outFile)) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("message", "未找到完整的已下载安装包，请重新下载");
+                call.resolve(ret);
+                return;
+            }
+            launchApkInstaller(ctx, outFile, call);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("message", "拉起安装器失败：" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
+            call.resolve(ret);
+        }
+    }
+
     @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
         String apkUrl = call.getString("url", "");
@@ -989,7 +1117,7 @@ public class NativeAlarmPlugin extends Plugin {
                             conn.setInstanceFollowRedirects(false);
                             conn.setConnectTimeout(12000);
                             conn.setReadTimeout(45000);
-                            conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.3.3");
+                            conn.setRequestProperty("User-Agent", "XiaoManLife-Android/2.4.1");
                             code = conn.getResponseCode();
                             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                                 String loc = conn.getHeaderField("Location");
@@ -1005,26 +1133,40 @@ public class NativeAlarmPlugin extends Plugin {
                             if (conn != null) conn.disconnect();
                             continue;
                         }
+                        long totalBytes = conn.getContentLengthLong();
+                        long downloadedBytes = 0L;
+                        long lastNotifyTs = 0L;
+                        int lastPct = -1;
+                        updateDownloadNotification(ctx, 0, false, null);
+
                         try (java.io.InputStream is = conn.getInputStream();
                              java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
                             byte[] buf = new byte[8192];
                             int n;
                             while ((n = is.read(buf)) != -1) {
                                 fos.write(buf, 0, n);
+                                downloadedBytes += n;
+                                int pct = totalBytes > 0 ? (int) Math.min(99, (downloadedBytes * 100L) / totalBytes) : 0;
+                                long nowTs = System.currentTimeMillis();
+                                if (nowTs - lastNotifyTs >= 250 || (pct - lastPct >= 2)) {
+                                    lastNotifyTs = nowTs;
+                                    lastPct = pct;
+                                    JSObject prog = new JSObject();
+                                    prog.put("percent", pct);
+                                    prog.put("downloadedBytes", downloadedBytes);
+                                    prog.put("totalBytes", totalBytes);
+                                    prog.put("status", "downloading");
+                                    notifyListeners("apkDownloadProgress", prog);
+                                    updateDownloadNotification(ctx, pct, false, null);
+                                }
                             }
                             fos.flush();
                         }
                         conn.disconnect();
 
-                        // 校验文件大小 >= 1MB 且为有效 ZIP/APK 魔数 ('P', 'K')
-                        if (outFile.exists() && outFile.length() >= 1024 * 1024) {
-                            byte[] magic = new byte[2];
-                            try (java.io.FileInputStream fis = new java.io.FileInputStream(outFile)) {
-                                if (fis.read(magic) == 2 && magic[0] == 0x50 && magic[1] == 0x4B) {
-                                    downloadedOk = true;
-                                    break;
-                                }
-                            }
+                        if (isValidApkFile(outFile)) {
+                            downloadedOk = true;
+                            break;
                         }
                     } catch (Throwable ignored) {
                         if (conn != null) {
@@ -1037,6 +1179,17 @@ public class NativeAlarmPlugin extends Plugin {
                 }
 
                 if (!downloadedOk) {
+                    JSObject failProg = new JSObject();
+                    failProg.put("percent", 0);
+                    failProg.put("downloadedBytes", 0L);
+                    failProg.put("totalBytes", 0L);
+                    failProg.put("status", "failed");
+                    notifyListeners("apkDownloadProgress", failProg);
+                    try {
+                        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm != null) nm.cancel(39998);
+                    } catch (Throwable ignored) {
+                    }
                     try {
                         Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl));
                         browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1050,35 +1203,15 @@ public class NativeAlarmPlugin extends Plugin {
                     return;
                 }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
-                    try {
-                        Intent permIntent = new Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:" + ctx.getPackageName())
-                        );
-                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        ctx.startActivity(permIntent);
-                    } catch (Throwable ignored) {
-                    }
-                    ret.put("ok", false);
-                    ret.put("message", "请先开启“允许安装未知应用”权限，返回后再次点击立即下载安装");
-                    call.resolve(ret);
-                    return;
-                }
+                JSObject doneProg = new JSObject();
+                doneProg.put("percent", 100);
+                doneProg.put("downloadedBytes", outFile.length());
+                doneProg.put("totalBytes", outFile.length());
+                doneProg.put("status", "done");
+                notifyListeners("apkDownloadProgress", doneProg);
+                updateDownloadNotification(ctx, 100, true, outFile);
 
-                Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
-                        ctx,
-                        ctx.getPackageName() + ".fileprovider",
-                        outFile
-                );
-                Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                ctx.startActivity(installIntent);
-
-                ret.put("ok", true);
-                ret.put("message", "已下载新版安装包，请在系统弹窗中点击“更新”");
-                call.resolve(ret);
+                launchApkInstaller(ctx, outFile, call);
             } catch (Throwable t) {
                 ret.put("ok", false);
                 ret.put("message", "下载更新失败：" + (t.getMessage() != null ? t.getMessage() : "未知错误"));

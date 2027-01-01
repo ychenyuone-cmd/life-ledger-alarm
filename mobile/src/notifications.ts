@@ -73,7 +73,13 @@ interface NativeAlarmPluginInterface {
   webDavSync?(opts: { mode: 'test' | 'upload' | 'download'; url?: string; username?: string; password?: string; json?: string }): Promise<WebDavSyncResult>;
   openExternalUrl?(opts: { url: string }): Promise<void>;
   checkRemoteVersion?(opts: { url: string }): Promise<{ ok: boolean; status: number; body?: string; message?: string }>;
-  downloadAndInstallApk?(opts: { url: string }): Promise<{ ok: boolean; fallbackBrowser?: boolean; message: string }>;
+  downloadAndInstallApk?(opts: { url: string }): Promise<{ ok: boolean; fallbackBrowser?: boolean; needInstallPerm?: boolean; message: string }>;
+  getCachedUpdateApk?(): Promise<{ exists: boolean; sizeBytes: number; updatedAt: string }>;
+  installCachedApk?(): Promise<{ ok: boolean; needInstallPerm?: boolean; message: string }>;
+  addListener?(
+    eventName: 'apkDownloadProgress',
+    listenerFunc: (data: { percent: number; downloadedBytes: number; totalBytes: number; status: 'downloading' | 'done' | 'failed' }) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
   getLlmConfig?(): Promise<{ endpoint: string; model: string; apiKey: string }>;
   saveLlmConfig?(opts: { endpoint: string; model: string; apiKey: string }): Promise<{ ok: boolean; message?: string }>;
   callLlmAgent?(opts: {
@@ -331,7 +337,7 @@ export async function checkRemoteVersionJson(
 /** App 内下载新版 APK 并自动拉起系统覆盖安装器（私有仓库 404 时自动调起系统浏览器）。 */
 export async function downloadAndInstallApk(
   url: string,
-): Promise<{ ok: boolean; fallbackBrowser?: boolean; message: string }> {
+): Promise<{ ok: boolean; fallbackBrowser?: boolean; needInstallPerm?: boolean; message: string }> {
   if (Capacitor.isNativePlatform() && NativeAlarm.downloadAndInstallApk) {
     try {
       return await NativeAlarm.downloadAndInstallApk({ url });
@@ -342,6 +348,46 @@ export async function downloadAndInstallApk(
   }
   window.open(url, '_blank');
   return { ok: true, message: '已打开新版安装包下载' };
+}
+
+export async function getCachedUpdateApk(): Promise<{ exists: boolean; sizeMB: string; updatedAt: string }> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.getCachedUpdateApk) {
+    return { exists: false, sizeMB: '0', updatedAt: '' };
+  }
+  try {
+    const res = await NativeAlarm.getCachedUpdateApk();
+    return {
+      exists: Boolean(res?.exists),
+      sizeMB: ((res?.sizeBytes || 0) / (1024 * 1024)).toFixed(2),
+      updatedAt: res?.updatedAt || '',
+    };
+  } catch {
+    return { exists: false, sizeMB: '0', updatedAt: '' };
+  }
+}
+
+export async function installCachedApk(): Promise<{ ok: boolean; needInstallPerm?: boolean; message: string }> {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.installCachedApk) {
+    return { ok: false, message: '仅安卓客户端支持本地安装' };
+  }
+  try {
+    return await NativeAlarm.installCachedApk();
+  } catch {
+    return { ok: false, message: '拉起系统安装界面失败' };
+  }
+}
+
+export function addApkDownloadProgressListener(
+  cb: (data: { percent: number; downloadedBytes: number; totalBytes: number; status: 'downloading' | 'done' | 'failed' }) => void,
+): () => void {
+  if (!Capacitor.isNativePlatform() || !NativeAlarm.addListener) return () => {};
+  let handle: { remove: () => Promise<void> } | null = null;
+  void NativeAlarm.addListener('apkDownloadProgress', cb).then((h) => {
+    handle = h;
+  });
+  return () => {
+    if (handle) void handle.remove();
+  };
 }
 
 export type LlmConfig = {

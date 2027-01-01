@@ -52,15 +52,18 @@ import {
   type LearnedRule,
 } from './storage';
 import {
+  addApkDownloadProgressListener,
   callLlmAgent,
   checkRemoteVersionJson,
   consumePendingAlarmAction,
   downloadAndInstallApk,
   getAlarmPermissionStatus,
+  getCachedUpdateApk,
   getLlmConfig,
   getRingtoneSettings,
   getScheduledAlarmsInfo,
   getWebDavConfig,
+  installCachedApk,
   listAvailableRingtones,
   openExternalUrl,
   pickAlarmRingtone,
@@ -90,7 +93,7 @@ const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const DEFAULT_COUNTERPARTIES = ['跑单平台', '特产客户', '特产厂家', '菜市场/超市', '外卖平台', '家人/朋友'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v2.4.0';
+const APP_VERSION = 'v2.4.1';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -176,6 +179,17 @@ export default function App() {
     apkVersion: string;
     apkUrl: string;
     notes: string;
+  } | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<{
+    active: boolean;
+    percent: number;
+    downloadedMB: string;
+    totalMB: string;
+  } | null>(null);
+  const [cachedApk, setCachedApk] = useState<{
+    exists: boolean;
+    sizeMB: string;
+    updatedAt: string;
   } | null>(null);
 
   const [quickText, setQuickText] = useState('');
@@ -373,14 +387,16 @@ export default function App() {
   };
 
   const refreshPermissions = useCallback(async () => {
-    const [st, rt, guard, dav, llm] = await Promise.all([
+    const [st, rt, guard, dav, llm, cached] = await Promise.all([
       getAlarmPermissionStatus(),
       getRingtoneSettings(),
       getScheduledAlarmsInfo(),
       getWebDavConfig(),
       getLlmConfig(),
+      getCachedUpdateApk(),
     ]);
     setPermStatus(st);
+    setCachedApk(cached.exists ? cached : null);
     setRingtoneName(rt.name || '系统默认闹钟铃声');
     setRingtoneUri(rt.uri || '');
     setRingtoneVibrate(rt.vibrate);
@@ -440,6 +456,21 @@ export default function App() {
 
   useEffect(() => {
     void refreshPermissions();
+    const unsubProgress = addApkDownloadProgressListener((p) => {
+      if (p.status === 'downloading') {
+        setDownloadProgress({
+          active: true,
+          percent: p.percent,
+          downloadedMB: (p.downloadedBytes / (1024 * 1024)).toFixed(2),
+          totalMB: p.totalBytes > 0 ? (p.totalBytes / (1024 * 1024)).toFixed(2) : '',
+        });
+      } else if (p.status === 'done') {
+        setDownloadProgress(null);
+        void getCachedUpdateApk().then((c) => setCachedApk(c.exists ? c : null));
+      } else {
+        setDownloadProgress(null);
+      }
+    });
     const onFocus = () => {
       void refreshPermissions();
     };
@@ -451,6 +482,7 @@ export default function App() {
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      unsubProgress();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -3402,6 +3434,48 @@ export default function App() {
                 新版本内容：{remoteVer.notes}
               </div>
             ) : null}
+
+            {downloadProgress?.active && (
+              <div
+                style={{
+                  background: 'var(--primary-soft)',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <div className="row-between" style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginBottom: 6 }}>
+                  <span>正在下载更新安装包…</span>
+                  <span>
+                    {downloadProgress.percent}% ({downloadProgress.downloadedMB}
+                    {downloadProgress.totalMB ? ` / ${downloadProgress.totalMB}` : ''} MB)
+                  </span>
+                </div>
+                <div style={{ height: 6, borderRadius: 999, background: 'rgba(37, 99, 235, 0.16)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${Math.max(4, downloadProgress.percent)}%`,
+                      height: '100%',
+                      background: 'var(--primary)',
+                      transition: 'width 0.2s ease',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {cachedApk?.exists && !downloadProgress?.active && (
+              <button
+                className="btn btn-green"
+                style={{ width: '100%', marginBottom: 10, fontSize: 12.5 }}
+                onClick={async () => {
+                  const res = await installCachedApk();
+                  showToast(res.message);
+                }}
+              >
+                📦 安装已下载的安装包（{cachedApk.sizeMB} MB · {cachedApk.updatedAt}）
+              </button>
+            )}
 
             <div className="row-between" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               <div>
