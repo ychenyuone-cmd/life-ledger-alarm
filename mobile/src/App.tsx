@@ -38,12 +38,16 @@ import {
   type DailyBrief,
 } from './storage';
 import {
+  getAlarmPermissionStatus,
   requestAlarmPermissions,
+  requestOrOpenAlarmPermission,
   scheduleTestAlarm5Sec,
   setupNativeNotifications,
   startRingtone,
   stopRingtone,
   syncNativeAlarms,
+  type AlarmPermissionKey,
+  type AlarmPermissionStatus,
 } from './notifications';
 
 const COMMON_GROCERIES = ['羊腿肉', '牛腩', '土豆', '番茄', '大葱', '大白菜', '洋葱', '青椒', '鸡蛋', '黄瓜', '莜面'];
@@ -51,7 +55,7 @@ const EXPENSE_CATEGORIES = ['买菜', '餐饮', '跑单成本', '交通', '购�
 const INCOME_CATEGORIES = ['跑单收入', '特产代销', '工资', '奖金', '报销', '其他'];
 const ACCOUNTS = ['微信', '支付宝', '信用卡', '银行卡'];
 const CHART_COLORS = ['#2563eb', '#059669', '#ea580c', '#8b5cf6', '#ec4899', '#64748b'];
-const APP_VERSION = 'v0.7.0';
+const APP_VERSION = 'v0.8.0';
 const APK_DIRECT_URL =
   'https://github.com/ychenyuone-cmd/life-ledger-alarm/releases/download/latest/life-ledger-latest.apk';
 
@@ -98,6 +102,7 @@ export default function App() {
   const [dismissedIds, setDismissedIds] = useState<number[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [permStatus, setPermStatus] = useState<AlarmPermissionStatus | null>(null);
 
   const [quickText, setQuickText] = useState('');
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null);
@@ -159,6 +164,35 @@ export default function App() {
   const [serverInput, setServerInput] = useState(getApiBase());
 
   const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
+
+  const refreshPermissions = useCallback(async () => {
+    const st = await getAlarmPermissionStatus();
+    setPermStatus(st);
+  }, []);
+
+  useEffect(() => {
+    void refreshPermissions();
+    const onFocus = () => {
+      void refreshPermissions();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshPermissions();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshPermissions]);
+
+  useEffect(() => {
+    if (tab === 'settings') {
+      void refreshPermissions();
+    }
+  }, [tab, refreshPermissions]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
@@ -606,6 +640,48 @@ export default function App() {
       {errorMsg ? (
         <div className="timeline-card" style={{ marginBottom: 14, color: 'var(--red)', fontSize: 13 }}>
           {errorMsg}
+        </div>
+      ) : null}
+
+      {permStatus &&
+      (!permStatus.notifications ||
+        !permStatus.fullScreenIntent ||
+        !permStatus.exactAlarm ||
+        !permStatus.batteryOptimization) &&
+      tab !== 'settings' ? (
+        <div
+          className="timeline-card"
+          style={{
+            marginBottom: 14,
+            border: '1px solid rgba(234, 88, 12, 0.35)',
+            background: 'rgba(234, 88, 12, 0.08)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div style={{ fontSize: 12.5, lineHeight: 1.45 }}>
+            <strong style={{ color: 'var(--orange)' }}>闹铃权限未齐</strong>：缺{' '}
+            {
+              [
+                !permStatus.notifications && '通知',
+                !permStatus.fullScreenIntent && '锁屏全屏',
+                !permStatus.exactAlarm && '精确闹钟',
+                !permStatus.batteryOptimization && '后台保活',
+              ]
+                .filter(Boolean)
+                .join('、')
+            }
+            ，锁屏可能无法全屏响铃
+          </div>
+          <button
+            className="btn btn-orange"
+            style={{ padding: '6px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+            onClick={() => setTab('settings')}
+          >
+            去开启
+          </button>
         </div>
       ) : null}
 
@@ -1439,31 +1515,110 @@ export default function App() {
           </div>
 
           <div className="timeline-card" style={{ marginBottom: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 10 }}>闹铃与提醒</div>
-            <div className="btn-row" style={{ marginTop: 0 }}>
-              <button
-                className="btn btn-green"
-                style={{ flex: 1 }}
-                onClick={() =>
-                  void requestAlarmPermissions().then((ok) =>
-                    showToast(ok ? '通知与闹铃权限已开启' : '请在系统设置中允许通知权限'),
-                  )
-                }
-              >
-                开启闹铃权限
-              </button>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>自建三星级原生闹铃与权限</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                  不依赖系统时钟，App 独立实现锁屏亮屏全屏响铃
+                </div>
+              </div>
               <button
                 className="btn btn-orange"
-                style={{ flex: 1 }}
+                style={{ padding: '7px 12px', fontSize: 12 }}
                 onClick={() =>
                   void scheduleTestAlarm5Sec().then((ok) =>
-                    showToast(ok ? '已设 5 秒后测试闹铃，可锁屏测试' : '请先允许通知权限'),
+                    showToast(ok ? '已设 5 秒后测试闹铃，可立即锁屏测试' : '请先开启下方通知权限'),
                   )
                 }
               >
-                测 5 秒后响铃
+                测 5 秒响铃
               </button>
             </div>
+
+            {(
+              [
+                {
+                  key: 'notifications' as AlarmPermissionKey,
+                  title: '通知权限',
+                  desc: '闹铃到点触发与状态栏提醒必需',
+                  required: true,
+                },
+                {
+                  key: 'fullScreenIntent' as AlarmPermissionKey,
+                  title: '锁屏全屏弹屏权限',
+                  desc: '锁屏时像系统闹钟一样直接弹出全屏界面',
+                  required: true,
+                },
+                {
+                  key: 'exactAlarm' as AlarmPermissionKey,
+                  title: '精确闹钟权限',
+                  desc: '保证准点唤醒不延迟',
+                  required: true,
+                },
+                {
+                  key: 'batteryOptimization' as AlarmPermissionKey,
+                  title: '忽略电池优化（后台保活）',
+                  desc: '防止三星系统锁屏后杀后台导致不响',
+                  required: true,
+                },
+                {
+                  key: 'overlay' as AlarmPermissionKey,
+                  title: '悬浮窗权限（亮屏弹窗）',
+                  desc: '正在刷手机时直接弹出全屏闹钟（推荐）',
+                  required: false,
+                },
+              ] as const
+            ).map((item, idx, arr) => {
+              const granted = permStatus ? permStatus[item.key] : true;
+              return (
+                <div
+                  key={item.key}
+                  className="row-between"
+                  style={{
+                    padding: '9px 0',
+                    borderBottom: idx < arr.length - 1 ? '1px solid var(--border)' : 'none',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>
+                      {item.title}{' '}
+                      {!item.required && (
+                        <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(推荐)</span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{item.desc}</div>
+                  </div>
+                  {granted ? (
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: 'var(--green)',
+                        background: 'rgba(5, 150, 105, 0.12)',
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      已开启
+                    </span>
+                  ) : (
+                    <button
+                      className="btn btn-orange"
+                      style={{ padding: '6px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+                      onClick={() => {
+                        void requestOrOpenAlarmPermission(item.key).then(() => {
+                          window.setTimeout(() => void refreshPermissions(), 800);
+                        });
+                      }}
+                    >
+                      去授权
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>默认推迟时间</div>
             <div className="chip-group" style={{ marginTop: 6 }}>
               {[5, 10, 15, 30].map((m) => (

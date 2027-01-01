@@ -2,12 +2,20 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { AlarmItem } from './api';
 
+export type AlarmPermissionKey =
+  | 'notifications'
+  | 'exactAlarm'
+  | 'fullScreenIntent'
+  | 'batteryOptimization'
+  | 'overlay';
+
+export type AlarmPermissionStatus = Record<AlarmPermissionKey, boolean>;
+
 interface NativeAlarmPluginInterface {
   scheduleNativeAlarm(opts: { id: number; title: string; triggerAtMs: number }): Promise<{ scheduled?: boolean; exact?: boolean }>;
   cancelNativeAlarm(opts: { id: number }): Promise<void>;
-  setSystemClockAlarm(opts: { hour: number; minute: number; message: string }): Promise<void>;
-  checkExactAlarmPermission?(): Promise<{ granted: boolean }>;
-  openExactAlarmSettings?(): Promise<void>;
+  getPermissionStatus?(): Promise<AlarmPermissionStatus>;
+  openPermissionSettings?(opts: { type: AlarmPermissionKey }): Promise<void>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -116,6 +124,50 @@ export async function setupNativeNotifications(
   });
 }
 
+/** 查询 Android 原生闹铃所需的 5 项权限状态（Web 端默认返回全 true）。 */
+export async function getAlarmPermissionStatus(): Promise<AlarmPermissionStatus> {
+  const fallback: AlarmPermissionStatus = {
+    notifications: true,
+    exactAlarm: true,
+    fullScreenIntent: true,
+    batteryOptimization: true,
+    overlay: true,
+  };
+  if (!Capacitor.isNativePlatform()) {
+    if ('Notification' in window) {
+      fallback.notifications = Notification.permission === 'granted';
+    }
+    return fallback;
+  }
+  try {
+    if (NativeAlarm.getPermissionStatus) {
+      return await NativeAlarm.getPermissionStatus();
+    }
+  } catch {
+    // 兼容旧版原生壳
+  }
+  return fallback;
+}
+
+/** 一键申请或跳转系统对应闹铃权限授权页。 */
+export async function requestOrOpenAlarmPermission(type: AlarmPermissionKey): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    await requestAlarmPermissions();
+    return;
+  }
+  if (type === 'notifications') {
+    const ok = await requestAlarmPermissions();
+    if (ok) return;
+  }
+  try {
+    if (NativeAlarm.openPermissionSettings) {
+      await NativeAlarm.openPermissionSettings({ type });
+    }
+  } catch {
+    // 忽略异常
+  }
+}
+
 /** 将未完成的日程同步到 Android 原生闹钟引擎（AlarmManager.setAlarmClock 持续响铃）。 */
 export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
@@ -138,23 +190,6 @@ export async function syncNativeAlarms(alarms: AlarmItem[]): Promise<void> {
     } catch {
       // 兼容旧版壳
     }
-  }
-}
-
-/** 直接调用三星/Android 系统自带时钟 App 写入一条原生闹钟。 */
-export async function syncToSystemClockAlarm(remindAtIso: string, message: string): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
-  const d = new Date(remindAtIso);
-  if (Number.isNaN(d.getTime())) return false;
-  try {
-    await NativeAlarm.setSystemClockAlarm({
-      hour: d.getHours(),
-      minute: d.getMinutes(),
-      message: `小满：${message}`,
-    });
-    return true;
-  } catch {
-    return false;
   }
 }
 

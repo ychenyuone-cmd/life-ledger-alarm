@@ -1,13 +1,16 @@
 package com.lifeledger.alarm;
 
 import android.app.AlarmManager;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
-import android.provider.AlarmClock;
+import android.os.PowerManager;
 import android.provider.Settings;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -15,10 +18,10 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * 原生闹钟桥接插件：
- * 1) 通过 AlarmManager.setAlarmClock 触发 App 自身原生 ALARM 通道持续响铃；
- * 2) 在 Android 12+ 未授予精确闹钟权限时自动降级并安全返回，杜绝 SecurityException 闪退；
- * 3) 通过 AlarmClock.ACTION_SET_ALARM 直接写入三星系统自带时钟闹钟。
+ * 小满生活自建三星级原生闹钟插件：
+ * - 独立管理 AlarmManager.setAlarmClock 精确唤醒；
+ * - 完整检测通知、精确闹钟、锁屏全屏意图(Android 14+)、电池优化白名单、悬浮窗 5 项权限；
+ * - 一键跳转系统对应授权页。
  */
 @CapacitorPlugin(name = "NativeAlarm")
 public class NativeAlarmPlugin extends Plugin {
@@ -31,41 +34,108 @@ public class NativeAlarmPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void checkExactAlarmPermission(PluginCall call) {
+    public void getPermissionStatus(PluginCall call) {
         try {
             Context ctx = getContext();
-            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-            boolean canExact = true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am != null) {
-                canExact = am.canScheduleExactAlarms();
+
+            // 1. 通知权限
+            boolean notifications = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifications = ContextCompat.checkSelfPermission(
+                        ctx, android.Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED;
+            } else {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    notifications = nm.areNotificationsEnabled();
+                }
             }
+
+            // 2. 精确闹钟权限
+            boolean exactAlarm = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+                exactAlarm = am != null && am.canScheduleExactAlarms();
+            }
+
+            // 3. 锁屏全屏闹铃意图权限 (Android 14 / API 34+)
+            boolean fullScreenIntent = true;
+            if (Build.VERSION.SDK_INT >= 34) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                fullScreenIntent = nm != null && nm.canUseFullScreenIntent();
+            }
+
+            // 4. 电池优化白名单（防三星后台杀进程）
+            boolean batteryOptimization = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                batteryOptimization = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+            }
+
+            // 5. 悬浮窗权限（亮屏使用其他 App 时直接全屏弹窗）
+            boolean overlay = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                overlay = Settings.canDrawOverlays(ctx);
+            }
+
             JSObject ret = new JSObject();
-            ret.put("granted", canExact);
+            ret.put("notifications", notifications);
+            ret.put("exactAlarm", exactAlarm);
+            ret.put("fullScreenIntent", fullScreenIntent);
+            ret.put("batteryOptimization", batteryOptimization);
+            ret.put("overlay", overlay);
             call.resolve(ret);
         } catch (Throwable t) {
             JSObject ret = new JSObject();
-            ret.put("granted", false);
+            ret.put("notifications", false);
+            ret.put("exactAlarm", false);
+            ret.put("fullScreenIntent", false);
+            ret.put("batteryOptimization", false);
+            ret.put("overlay", false);
             call.resolve(ret);
         }
     }
 
     @PluginMethod
-    public void openExactAlarmSettings(PluginCall call) {
+    public void openPermissionSettings(PluginCall call) {
+        String type = call.getString("type", "notifications");
         try {
             Context ctx = getContext();
+            String pkgUri = "package:" + ctx.getPackageName();
             Intent intent;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+
+            if ("exactAlarm".equals(type) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse(pkgUri));
+            } else if ("fullScreenIntent".equals(type) && Build.VERSION.SDK_INT >= 34) {
+                intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse(pkgUri));
+            } else if ("batteryOptimization".equals(type) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse(pkgUri));
+            } else if ("overlay".equals(type) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse(pkgUri));
+            } else if ("notifications".equals(type) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
             } else {
-                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse(pkgUri));
             }
+
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ctx.startActivity(intent);
             call.resolve();
         } catch (Throwable t) {
-            call.reject("无法打开系统闹钟权限设置: " + t.getMessage());
+            // 兜底跳转应用详情页
+            try {
+                Context ctx = getContext();
+                Intent fallback = new Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + ctx.getPackageName())
+                );
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(fallback);
+                call.resolve();
+            } catch (Throwable t2) {
+                call.reject("无法打开系统设置: " + t2.getMessage());
+            }
         }
     }
 
@@ -115,7 +185,6 @@ public class NativeAlarmPlugin extends Plugin {
             }
 
             if (!usedExact) {
-                // 降级为非精确低耗唤醒，防止 Android 14 未授权时抛出 SecurityException 崩溃
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
                 } else {
@@ -147,29 +216,6 @@ public class NativeAlarmPlugin extends Plugin {
             call.resolve();
         } catch (Throwable t) {
             call.resolve();
-        }
-    }
-
-    @PluginMethod
-    public void setSystemClockAlarm(PluginCall call) {
-        try {
-            Integer hour = call.getInt("hour", 9);
-            Integer minute = call.getInt("minute", 0);
-            String message = call.getString("message", "小满生活日程");
-
-            Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM)
-                    .putExtra(AlarmClock.EXTRA_HOUR, hour != null ? hour : 9)
-                    .putExtra(AlarmClock.EXTRA_MINUTES, minute != null ? minute : 0)
-                    .putExtra(AlarmClock.EXTRA_MESSAGE, message)
-                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-
-            getContext().startActivity(intent);
-            JSObject ret = new JSObject();
-            ret.put("ok", true);
-            call.resolve(ret);
-        } catch (Throwable t) {
-            call.reject("无法调用系统时钟: " + t.getMessage());
         }
     }
 }
